@@ -2361,14 +2361,14 @@ export default function AcademicView({
                   >
                     <div className="space-y-4">
                       {/* Header */}
-                      <div className="flex items-center justify-between border-b border-zinc-800/10 dark:border-zinc-800/40 pb-3">
-                        <div className="flex items-center gap-2">
+                      <div className="flex items-center justify-between gap-2 border-b border-zinc-800/10 dark:border-zinc-800/40 pb-3">
+                        <div className="flex items-center gap-2 min-w-0">
                           <GraduationCap className="w-5 h-5 text-primary shrink-0 self-center" />
-                          <h3 className="font-extrabold text-sm self-center translate-y-[0.5px]">
+                          <h3 className="font-extrabold text-sm self-center translate-y-[0.5px] truncate">
                             Agenda de Cursada y Evaluaciones
                           </h3>
                         </div>
-                        <span className="text-[10px] bg-primary/10 text-primary font-bold px-2.5 py-1 rounded-lg">
+                        <span className="text-[10px] bg-primary/10 text-primary font-bold px-2.5 py-1 rounded-lg shrink-0 whitespace-nowrap">
                           <AnimatedNumber value={agendaItemsList.length} format={(n) => `${Math.round(n)} Actividades`} />
                         </span>
                       </div>

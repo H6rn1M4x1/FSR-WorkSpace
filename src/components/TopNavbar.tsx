@@ -1,7 +1,7 @@
-import { createPortal } from "react-dom";
 import { useLockBodyScroll } from "../hooks/useLockBodyScroll";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useDragToCollapse } from "../hooks/useDragToCollapse";
+import { DetailModal } from "./DetailModal";
 import type { UseVaultResult } from "../hooks/useVault";
 import React, { useState, useRef, useEffect, lazy, Suspense } from "react";
 import { motion, AnimatePresence, useDragControls } from "motion/react";
@@ -1550,21 +1550,27 @@ export default function TopNavbar({
                                       </p>
                                     </div>
                                   </div>
-                                  <button
-                                    data-sound="delete"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onDeleteNotification(notif.id);
-                                      if (selectedNotifId === notif.id) {
-                                        const remaining = notifications.filter((n) => n.id !== notif.id);
-                                        setSelectedNotifId(remaining[0]?.id || null);
-                                      }
-                                    }}
-                                    className="absolute right-1.5 top-1.5 p-1 rounded-full text-zinc-400 hover:text-red-500 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 transition-all cursor-pointer z-20"
-                                    title="Eliminar notificación"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
+                                  {/* Solo desktop: en mobile el touch simula ":hover" al tocar la
+                                      tarjeta y lo deja pegado visible — no alcanza con opacity-0,
+                                      hace falta no renderizarlo directamente ahí. En mobile se
+                                      elimina con el swipe (ver drag/onDragEnd de arriba). */}
+                                  {!isMobile && (
+                                    <button
+                                      data-sound="delete"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onDeleteNotification(notif.id);
+                                        if (selectedNotifId === notif.id) {
+                                          const remaining = notifications.filter((n) => n.id !== notif.id);
+                                          setSelectedNotifId(remaining[0]?.id || null);
+                                        }
+                                      }}
+                                      className="absolute right-1.5 top-1.5 p-1 rounded-full text-zinc-400 hover:text-red-500 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 transition-all cursor-pointer z-20"
+                                      title="Eliminar notificación"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                   </motion.div>
                                 </motion.div>
                               );
@@ -1574,9 +1580,11 @@ export default function TopNavbar({
                       </div>
                     </div>
 
-                    {/* Footer Actions - Automatically aligns at the bottom of the container */}
+                    {/* Footer Actions - Automatically aligns at the bottom of the container.
+                        Solo desktop: en mobile se elimina de a una con el swipe de la tarjeta
+                        (ver más arriba), no hace falta un "Borrar todas" aparte ahí. */}
                     {notifications.length > 0 && (
-                      <div className="flex items-center justify-between pt-2.5 mt-auto border-t border-zinc-200/40 dark:border-white/5">
+                      <div className="hidden md:flex items-center justify-between pt-2.5 mt-auto border-t border-zinc-200/40 dark:border-white/5">
                         <span className="text-[10.5px] text-zinc-500 font-medium">
                           {unreadCount > 0 ? `${unreadCount} sin leer` : "Todas leídas"}
                         </span>
@@ -1646,66 +1654,44 @@ export default function TopNavbar({
           </Suspense>
         )}
 
-        {/* Mobile Detail Modal (For narrow screens when tapping a notification) */}
-        {typeof document !== "undefined" &&
-          createPortal(
-            <AnimatePresence>
-              {mobileDetailOpen && selectedNotification && (
-                <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 md:hidden">
-                  <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    className="absolute inset-0 bg-black/70 backdrop-blur-sm"
-                    onClick={() => setMobileDetailOpen(false)}
-                  />
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.95, y: 10 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                    className="relative w-full max-w-lg max-h-[85vh] bg-white dark:bg-black rounded-2xl overflow-hidden border border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col"
-                  >
-                    <div className="flex items-center justify-between p-3.5 border-b border-zinc-200 dark:border-zinc-800">
-                      <h3 className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                        Detalle de Notificación
-                      </h3>
-                      <button
-                        onClick={() => setMobileDetailOpen(false)}
-                        className="p-1 rounded-full text-zinc-500 hover:text-black dark:hover:text-white"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                    <div className="flex-1 overflow-y-auto p-3">
-                      <NotificationDetailPreview
-                        notification={selectedNotification}
-                        turnosCompromisos={turnosCompromisos}
-                        appointments={appointments}
-                        detailedPayments={detailedPayments}
-                        invoices={invoices}
-                        platos={platos}
-                        alimentos={alimentos}
-                        organizacionSemanal={organizacionSemanal}
-                        medicamentosDetallados={medicamentosDetallados}
-                        doctors={doctors}
-                        medicalRecords={medicalRecords}
-                        darkMode={darkMode}
-                        onNavigateToSection={(tab, subTab) => {
-                          setCurrentTab(tab);
-                          if (subTab && onSubTabChange) onSubTabChange(subTab);
-                          setMobileDetailOpen(false);
-                          setShowNotifications(false);
-                        }}
-                        onClose={() => setMobileDetailOpen(false)}
-                      />
-                    </div>
-                  </motion.div>
-                </div>
-              )}
-            </AnimatePresence>,
-            document.body
-          )}
       </motion.div>
+
+      {/* Detalle de notificación en mobile: mismo DetailModal (hoja inferior) que ya usan Turnos/
+          Finanzas/Universidad/Salud/Comidas al tocar un ítem agendado — antes era un diálogo
+          centrado aparte, con otra animación y sin el gesto de deslizar para cerrar. El panel de
+          notificaciones (showNotifications) nunca se cierra al abrir este detalle, así que
+          cerrarlo (la "X", deslizar hacia abajo, o tocar afuera) funciona como "volver": la lista
+          de notificaciones ya está debajo, lista, sin tener que volver a tocar la campana. */}
+      {selectedNotification && (
+        <DetailModal
+          isOpen={mobileDetailOpen}
+          onClose={() => setMobileDetailOpen(false)}
+          title={getNotificationCategoryDetails(selectedNotification).label}
+          icon={getNotificationCategoryDetails(selectedNotification).icon}
+        >
+          <NotificationDetailPreview
+            notification={selectedNotification}
+            turnosCompromisos={turnosCompromisos}
+            appointments={appointments}
+            detailedPayments={detailedPayments}
+            invoices={invoices}
+            platos={platos}
+            alimentos={alimentos}
+            organizacionSemanal={organizacionSemanal}
+            medicamentosDetallados={medicamentosDetallados}
+            doctors={doctors}
+            medicalRecords={medicalRecords}
+            darkMode={darkMode}
+            onNavigateToSection={(tab, subTab) => {
+              setCurrentTab(tab);
+              if (subTab && onSubTabChange) onSubTabChange(subTab);
+              setMobileDetailOpen(false);
+              setShowNotifications(false);
+            }}
+            onClose={() => setMobileDetailOpen(false)}
+          />
+        </DetailModal>
+      )}
     </header>
   );
 }
