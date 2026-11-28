@@ -1438,28 +1438,62 @@ export default function TopNavbar({
                                   animate={{ opacity: 1, y: 0 }}
                                   exit={{ opacity: 0, scale: 0.95, height: 0, marginBottom: 0, padding: 0 }}
                                   transition={{ duration: 0.15 }}
-                                  onClick={() => {
-                                    setSelectedNotifId(notif.id);
-                                    onReadNotification(notif.id);
-                                    if (typeof window !== "undefined" && window.innerWidth < 768) {
-                                      setMobileDetailOpen(true);
-                                    }
-                                  }}
-                                  className={`group p-2.5 rounded-xl border relative flex flex-col notif-card-solid select-none transition-all cursor-pointer ${
-                                    isSelected
-                                      ? "border-primary ring-1 ring-primary/40 shadow-xs"
-                                      : darkMode
-                                      ? notif.read
-                                        ? "border-zinc-800 text-zinc-300 hover:border-zinc-700"
-                                        : "border-zinc-700 text-white shadow-xs hover:border-zinc-600"
-                                      : notif.read
-                                      ? "border-zinc-200 text-zinc-800 hover:border-zinc-300"
-                                      : "border-zinc-300 text-black shadow-xs hover:border-zinc-400"
-                                  }`}
-                                  style={{
-                                    backgroundColor: darkMode ? "#000000" : "#ffffff",
-                                  }}
+                                  className="relative"
                                 >
+                                  {/* Fondo revelado al deslizar — fijo, no se mueve: lo único que
+                                      se arrastra es la tarjeta de encima (ver más abajo), así que
+                                      a medida que se corre hacia la izquierda va dejando ver este
+                                      cartel de "Eliminar" en rojo detrás. En desktop drag está
+                                      desactivado, así que esto nunca llega a mostrarse ahí. */}
+                                  <div className="absolute inset-0 rounded-xl bg-red-500 flex items-center justify-end pr-4 gap-1.5 text-white">
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span className="text-[10.5px] font-bold">Eliminar</span>
+                                  </div>
+                                  <motion.div
+                                    // Deslizar de derecha a izquierda para eliminar (solo mobile —
+                                    // en desktop ya está el botón de tacho, que ahí sí tiene sentido
+                                    // con hover). dragConstraints solo permite ir hacia la
+                                    // izquierda; dragSnapToOrigin vuelve la tarjeta a su lugar si no
+                                    // se llegó al umbral. onTap (en vez de onClick nativo) es lo que
+                                    // distingue Framer Motion entre un toque real y el final de un
+                                    // arrastre, así que soltar el swipe sin pasar el umbral no abre
+                                    // el detalle.
+                                    drag={isMobile ? "x" : false}
+                                    dragConstraints={{ left: -120, right: 0 }}
+                                    dragElastic={0.2}
+                                    dragSnapToOrigin
+                                    onDragEnd={(_, info) => {
+                                      if (info.offset.x < -70) {
+                                        uiSounds.delete();
+                                        onDeleteNotification(notif.id);
+                                        if (selectedNotifId === notif.id) {
+                                          const remaining = notifications.filter((n) => n.id !== notif.id);
+                                          setSelectedNotifId(remaining[0]?.id || null);
+                                        }
+                                      }
+                                    }}
+                                    onTap={() => {
+                                      setSelectedNotifId(notif.id);
+                                      onReadNotification(notif.id);
+                                      if (typeof window !== "undefined" && window.innerWidth < 768) {
+                                        setMobileDetailOpen(true);
+                                      }
+                                    }}
+                                    className={`group p-2.5 rounded-xl border relative flex flex-col notif-card-solid select-none transition-all cursor-pointer ${
+                                      isSelected
+                                        ? "border-primary ring-1 ring-primary/40 shadow-xs"
+                                        : darkMode
+                                        ? notif.read
+                                          ? "border-zinc-800 text-zinc-300 hover:border-zinc-700"
+                                          : "border-zinc-700 text-white shadow-xs hover:border-zinc-600"
+                                        : notif.read
+                                        ? "border-zinc-200 text-zinc-800 hover:border-zinc-300"
+                                        : "border-zinc-300 text-black shadow-xs hover:border-zinc-400"
+                                    }`}
+                                    style={{
+                                      backgroundColor: darkMode ? "#000000" : "#ffffff",
+                                    }}
+                                  >
                                   <div className="pr-5 flex items-start gap-2.5">
                                     {isMeal && mealImg && (
                                       <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900 shadow-2xs mt-0.5">
@@ -1517,6 +1551,7 @@ export default function TopNavbar({
                                     </div>
                                   </div>
                                   <button
+                                    data-sound="delete"
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       onDeleteNotification(notif.id);
@@ -1525,11 +1560,12 @@ export default function TopNavbar({
                                         setSelectedNotifId(remaining[0]?.id || null);
                                       }
                                     }}
-                                    className="absolute right-1.5 top-1.5 p-1 rounded-full text-zinc-400 hover:text-red-500 hover:bg-red-500/10 sm:opacity-0 group-hover:opacity-100 transition-all cursor-pointer z-20"
+                                    className="absolute right-1.5 top-1.5 p-1 rounded-full text-zinc-400 hover:text-red-500 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 transition-all cursor-pointer z-20"
                                     title="Eliminar notificación"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
+                                  </motion.div>
                                 </motion.div>
                               );
                             })}

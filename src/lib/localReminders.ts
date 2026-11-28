@@ -1,5 +1,5 @@
 import { Capacitor } from "@capacitor/core";
-import { LocalNotifications } from "@capacitor/local-notifications";
+import { Channel, LocalNotifications } from "@capacitor/local-notifications";
 import type {
   TurnoCompromiso,
   DetailedPayment,
@@ -28,6 +28,33 @@ const FINANZAS_REMINDER_HOUR = 12;
 const SALUD_REMINDER_HOUR = 10;
 const COMIDAS_REMINDER_HOUR = 10;
 const REMINDER_MINUTES_BEFORE = 120; // "al menos 2 horas antes" para turnos/exámenes
+const DAY_MS = 24 * 60 * 60000;
+
+// Canal con importancia alta (5 = la máxima que acepta el plugin, equivalente a
+// IMPORTANCE_HIGH/MAX de Android): sin esto, los recordatorios usan el canal "default" que crea
+// el plugin por su cuenta (importancia media), que solo aparece calladito en la bandeja — con
+// este canal, Android los muestra como notificación flotante ("isla") encima de lo que se esté
+// usando, sin necesidad de deslizar el panel para abajo. La importancia de un canal es fija una
+// vez creado (Android la ignora si se intenta cambiar reusando el mismo id), así que es un id
+// NUEVO en vez de "default", para no heredar la importancia más baja de una instalación vieja.
+const REMINDER_CHANNEL_ID = "recordatorios_altos";
+let channelEnsured = false;
+async function ensureReminderChannel(): Promise<void> {
+  if (channelEnsured) return;
+  try {
+    await LocalNotifications.createChannel({
+      id: REMINDER_CHANNEL_ID,
+      name: "Recordatorios",
+      description: "Avisos de turnos, exámenes, pagos, comidas y medicamentos agendados.",
+      importance: 5,
+      visibility: 1,
+      vibration: true,
+    } as Channel);
+    channelEnsured = true;
+  } catch (err) {
+    console.error("Error creando el canal de recordatorios:", err);
+  }
+}
 
 // IDs estables: @capacitor/local-notifications pide un número, y volver a programar con el mismo
 // ID reemplaza el aviso anterior en vez de duplicarlo — así cada corrida puede simplemente
@@ -74,70 +101,167 @@ interface LocalRemindersData {
 function buildPlannedNotifications(data: LocalRemindersData, now: Date): PlannedNotification[] {
   const planned: PlannedNotification[] = [];
 
-  // --- Turnos: 2hs antes (si falta menos de 2hs, avisa casi ya — igual que el servidor, que
-  //     manda el aviso apenas detecta que quedan <= 120 min, no solo justo a los 120) ---
+  // --- Turnos: 1 día antes + 2hs antes + 30 min antes (varios avisos en vez de uno solo, para
+  //     estar más atento). Si ya pasaron todos esos momentos pero el turno sigue siendo futuro
+  //     (p. ej. se abrió la app 10 min antes), igual avisa casi ya — mismo criterio que antes. ---
   for (const tc of data.turnos) {
     if (tc.estatus || !tc.fecha || !tc.fecha.includes("T")) continue;
     const eventTime = new Date(tc.fecha);
     if (isNaN(eventTime.getTime()) || eventTime <= now) continue;
-    const twoHoursBefore = new Date(eventTime.getTime() - REMINDER_MINUTES_BEFORE * 60000);
-    const reminderAt = twoHoursBefore > now ? twoHoursBefore : new Date(now.getTime() + 5000);
     const { date, time } = friendlyDateTime(eventTime);
     const lugarPart = tc.lugar ? ` en ${tc.lugar}` : "";
     const doctorPart = tc.doctor ? ` con ${tc.doctor}` : "";
-    planned.push({
-      id: stableId(`turno:${tc.id}`),
-      title: "⏰ Recordatorio (Turnos)",
-      body: `${tc.descripcion}${lugarPart} el ${date} a las ${time}hs${doctorPart}.`,
-      at: reminderAt,
-    });
+    let anyFired = false;
+
+    const oneDayBefore = new Date(eventTime.getTime() - DAY_MS);
+    if (oneDayBefore > now) {
+      planned.push({
+        id: stableId(`turno:${tc.id}:1d`),
+        title: "📅 Mañana (Turnos)",
+        body: `${tc.descripcion}${lugarPart} mañana a las ${time}hs${doctorPart}.`,
+        at: oneDayBefore,
+      });
+      anyFired = true;
+    }
+
+    const twoHoursBefore = new Date(eventTime.getTime() - REMINDER_MINUTES_BEFORE * 60000);
+    if (twoHoursBefore > now) {
+      planned.push({
+        id: stableId(`turno:${tc.id}:2h`),
+        title: "⏰ Recordatorio (Turnos)",
+        body: `${tc.descripcion}${lugarPart} el ${date} a las ${time}hs${doctorPart}.`,
+        at: twoHoursBefore,
+      });
+      anyFired = true;
+    }
+
+    const thirtyMinBefore = new Date(eventTime.getTime() - 30 * 60000);
+    if (thirtyMinBefore > now) {
+      planned.push({
+        id: stableId(`turno:${tc.id}:30m`),
+        title: "🔔 En 30 minutos (Turnos)",
+        body: `${tc.descripcion}${lugarPart} en 30 minutos${doctorPart}.`,
+        at: thirtyMinBefore,
+      });
+      anyFired = true;
+    }
+
+    if (!anyFired) {
+      planned.push({
+        id: stableId(`turno:${tc.id}:ya`),
+        title: "⏰ Recordatorio (Turnos)",
+        body: `${tc.descripcion}${lugarPart} el ${date} a las ${time}hs${doctorPart}.`,
+        at: new Date(now.getTime() + 5000),
+      });
+    }
   }
 
-  // --- Exámenes: 2hs antes (mismo criterio que Turnos arriba) ---
+  // --- Exámenes: mismo esquema de 1 día antes + 2hs antes + 30 min antes que Turnos arriba ---
   for (const ex of data.examenes) {
     if (!ex.fecha || !ex.hora) continue;
     const eventTime = new Date(`${ex.fecha.split("T")[0]}T${ex.hora}`);
     if (isNaN(eventTime.getTime()) || eventTime <= now) continue;
-    const twoHoursBefore = new Date(eventTime.getTime() - REMINDER_MINUTES_BEFORE * 60000);
-    const reminderAt = twoHoursBefore > now ? twoHoursBefore : new Date(now.getTime() + 5000);
     const { date, time } = friendlyDateTime(eventTime);
     const aulaPart = ex.aula ? ` en ${ex.aula}` : "";
-    planned.push({
-      id: stableId(`examen:${ex.id}`),
-      title: "⏰ Recordatorio (Universidad)",
-      body: `Examen de ${ex.materia}${aulaPart} el ${date} a las ${time}hs.`,
-      at: reminderAt,
-    });
+    let anyFired = false;
+
+    const oneDayBefore = new Date(eventTime.getTime() - DAY_MS);
+    if (oneDayBefore > now) {
+      planned.push({
+        id: stableId(`examen:${ex.id}:1d`),
+        title: "📅 Mañana (Universidad)",
+        body: `Examen de ${ex.materia}${aulaPart} mañana a las ${time}hs.`,
+        at: oneDayBefore,
+      });
+      anyFired = true;
+    }
+
+    const twoHoursBefore = new Date(eventTime.getTime() - REMINDER_MINUTES_BEFORE * 60000);
+    if (twoHoursBefore > now) {
+      planned.push({
+        id: stableId(`examen:${ex.id}:2h`),
+        title: "⏰ Recordatorio (Universidad)",
+        body: `Examen de ${ex.materia}${aulaPart} el ${date} a las ${time}hs.`,
+        at: twoHoursBefore,
+      });
+      anyFired = true;
+    }
+
+    const thirtyMinBefore = new Date(eventTime.getTime() - 30 * 60000);
+    if (thirtyMinBefore > now) {
+      planned.push({
+        id: stableId(`examen:${ex.id}:30m`),
+        title: "🔔 En 30 minutos (Universidad)",
+        body: `Examen de ${ex.materia}${aulaPart} en 30 minutos.`,
+        at: thirtyMinBefore,
+      });
+      anyFired = true;
+    }
+
+    if (!anyFired) {
+      planned.push({
+        id: stableId(`examen:${ex.id}:ya`),
+        title: "⏰ Recordatorio (Universidad)",
+        body: `Examen de ${ex.materia}${aulaPart} el ${date} a las ${time}hs.`,
+        at: new Date(now.getTime() + 5000),
+      });
+    }
   }
 
-  // --- Finanzas: mediodía del día de vencimiento ---
+  // --- Finanzas: 1 día antes + mediodía del día de vencimiento ---
   for (const p of data.payments) {
     if (p.pago || !p.fechaVencimiento) continue;
-    const at = atLocalTime(p.fechaVencimiento, FINANZAS_REMINDER_HOUR);
-    if (at <= now) continue;
-    planned.push({
-      id: stableId(`pago:${p.id}`),
-      title: "💵 Recordatorio (Finanzas)",
-      body: `Hoy vence: ${p.descripcion} - $${(p.montoAPagar || 0).toLocaleString("es-AR")} (${p.categoria || "General"}).`,
-      at,
-    });
+    const dueAt = atLocalTime(p.fechaVencimiento, FINANZAS_REMINDER_HOUR);
+    const montoTxt = `$${(p.montoAPagar || 0).toLocaleString("es-AR")} (${p.categoria || "General"})`;
+
+    const dayBefore = new Date(dueAt.getTime() - DAY_MS);
+    if (dayBefore > now) {
+      planned.push({
+        id: stableId(`pago:${p.id}:1d`),
+        title: "💵 Mañana vence (Finanzas)",
+        body: `Mañana vence: ${p.descripcion} - ${montoTxt}.`,
+        at: dayBefore,
+      });
+    }
+
+    if (dueAt > now) {
+      planned.push({
+        id: stableId(`pago:${p.id}`),
+        title: "💵 Recordatorio (Finanzas)",
+        body: `Hoy vence: ${p.descripcion} - ${montoTxt}.`,
+        at: dueAt,
+      });
+    }
   }
 
-  // --- Comidas: 10am del día planificado ---
+  // --- Comidas: 1 día antes + 10am del día planificado ---
   for (const o of data.organizacionSemanal) {
     if (!o.fecha) continue;
-    const at = atLocalTime(o.fecha, COMIDAS_REMINDER_HOUR);
-    if (at <= now) continue;
+    const dayAt = atLocalTime(o.fecha, COMIDAS_REMINDER_HOUR);
     const nombrePlato = data.platos.find((pl) => pl.id === o.platoId)?.nombrePlato || "Comida planificada";
-    planned.push({
-      id: stableId(`comida:${o.id}`),
-      title: "🍽️ Recordatorio (Comidas)",
-      body: `Hoy tenés planificado: ${nombrePlato}.`,
-      at,
-    });
+
+    const dayBefore = new Date(dayAt.getTime() - DAY_MS);
+    if (dayBefore > now) {
+      planned.push({
+        id: stableId(`comida:${o.id}:1d`),
+        title: "🍽️ Mañana (Comidas)",
+        body: `Mañana tenés planificado: ${nombrePlato}.`,
+        at: dayBefore,
+      });
+    }
+
+    if (dayAt > now) {
+      planned.push({
+        id: stableId(`comida:${o.id}`),
+        title: "🍽️ Recordatorio (Comidas)",
+        body: `Hoy tenés planificado: ${nombrePlato}.`,
+        at: dayAt,
+      });
+    }
   }
 
-  // --- Salud: proyecta cuándo el stock va a quedar en <= 1 día y avisa a las 10am de ese día ---
+  // --- Salud: proyecta cuándo el stock va a quedar en <= 1 día y avisa, a las 10am, un día antes
+  //     y el día mismo (dos avisos en vez de uno solo) ---
   for (const med of data.medicamentos) {
     if (med.estado !== "Consumiendo") continue;
     const entries = data.disponibilidad.filter((d) => d.medicamentoId === med.id);
@@ -150,15 +274,27 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     const minDiffDays = Math.ceil(cantReg / cd - 1);
     const regDate = atLocalTime(latest.fechaRegistro, 0);
     const targetDate = new Date(regDate.getTime() + Math.max(0, minDiffDays) * 86400000);
-    const at = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate(), SALUD_REMINDER_HOUR, 0, 0, 0);
-    if (at <= now) continue;
+    const dayAt = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate(), SALUD_REMINDER_HOUR, 0, 0, 0);
     const nombre = med.droga || med.marca || "Medicamento";
-    planned.push({
-      id: stableId(`salud:${med.id}`),
-      title: "💊 Recordatorio (Salud)",
-      body: `${nombre} se termina hoy o mañana — te queda menos de un día de stock.`,
-      at,
-    });
+
+    const dayBefore = new Date(dayAt.getTime() - DAY_MS);
+    if (dayBefore > now) {
+      planned.push({
+        id: stableId(`salud:${med.id}:1d`),
+        title: "💊 Mañana (Salud)",
+        body: `${nombre} se termina mañana o pasado — te queda poco más de un día de stock.`,
+        at: dayBefore,
+      });
+    }
+
+    if (dayAt > now) {
+      planned.push({
+        id: stableId(`salud:${med.id}`),
+        title: "💊 Recordatorio (Salud)",
+        body: `${nombre} se termina hoy o mañana — te queda menos de un día de stock.`,
+        at: dayAt,
+      });
+    }
   }
 
   return planned;
@@ -181,6 +317,8 @@ export async function scheduleLocalReminders(data: LocalRemindersData): Promise<
     const permStatus = await LocalNotifications.checkPermissions();
     if (permStatus.display !== "granted") return;
 
+    await ensureReminderChannel();
+
     const planned = buildPlannedNotifications(data, new Date());
     const desiredIds = new Set(planned.map((p) => p.id));
 
@@ -197,6 +335,12 @@ export async function scheduleLocalReminders(data: LocalRemindersData): Promise<
           title: p.title,
           body: p.body,
           schedule: { at: p.at },
+          // Canal de importancia alta (ver ensureReminderChannel) para que aparezcan como
+          // notificación flotante ("isla"), más el logo de la app en vez del ícono genérico de
+          // Android (ver capacitor.config.ts/LocalNotifications.smallIcon para el chico de la
+          // barra de estado; ic_notif_logo es el ícono grande a color del cuerpo expandido).
+          channelId: REMINDER_CHANNEL_ID,
+          largeIcon: "ic_notif_logo",
         })),
       });
     }
