@@ -831,13 +831,19 @@ export default function AcademicView({
   // redirigiendo a un componente que ni siquiera está montado, sin abrir nada.
   useEffect(() => {
     if (!autoOpenQuickAdd) return;
-    if (activeSubTab === "horario") {
-      setHorarioQuickAddNonce(autoOpenQuickAdd);
+    // "horario" es la pestaña superior que agrupa TANTO Horario como Exámenes y Trabajos (son
+    // dos pills internos — ver horarioSubTab — que nunca tocan este activeSubTab de arriba, se
+    // quedan los dos en "horario"), así que hace falta chequear horarioSubTab para saber cuál de
+    // los dos sheets abrir. Iba solo contra activeSubTab === "horario"/"examenes", y como ese
+    // segundo valor nunca ocurre en la navegación normal, "+" en Exámenes y Trabajos terminaba
+    // SIEMPRE abriendo (sin mostrar nada, porque ni está montado) el sheet de Horario.
+    if (activeSubTab === "horario" && horarioSubTab === "examenes") {
+      setExamenesQuickAddNonce(autoOpenQuickAdd);
       onQuickAddHandled?.();
       return;
     }
-    if (activeSubTab === "examenes") {
-      setExamenesQuickAddNonce(autoOpenQuickAdd);
+    if (activeSubTab === "horario") {
+      setHorarioQuickAddNonce(autoOpenQuickAdd);
       onQuickAddHandled?.();
       return;
     }
