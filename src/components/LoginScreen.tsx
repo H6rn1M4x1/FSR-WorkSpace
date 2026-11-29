@@ -1,11 +1,10 @@
 import React, { useState } from "react";
-import { LogIn, UserPlus, ShieldAlert, Sparkles } from "lucide-react";
-import { googleSignIn, emailLogin, emailRegister } from "../lib/supabase";
+import { ShieldAlert } from "lucide-react";
+import { googleSignIn } from "../lib/supabase";
 import Dither from "./Dither";
 import PixelBlast from "./PixelBlast";
 import Plasma from "./Plasma";
 import Logo from "./Logo";
-import Captcha from "./Captcha";
 
 interface LoginScreenProps {
   onLoginSuccess: (user: any, token: string | null) => void;
@@ -20,49 +19,8 @@ export default function LoginScreen({
   darkMode = true,
   themeColor = "#71717a",
 }: LoginScreenProps) {
-  const [isRegistering, setIsRegistering] = useState(false);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [captchaVerified, setCaptchaVerified] = useState(false);
-
-  const handleEmailAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email || !password) {
-      setError("Por favor completa todos los campos.");
-      return;
-    }
-    if (!captchaVerified) {
-      setError("Por favor resuelve el captcha correctamente antes de iniciar sesión.");
-      return;
-    }
-    setError(null);
-    setLoading(true);
-
-    try {
-      if (isRegistering) {
-        const user = await emailRegister(email, password);
-        onLoginSuccess(user, null);
-      } else {
-        const user = await emailLogin(email, password);
-        onLoginSuccess(user, null);
-      }
-    } catch (err: any) {
-      console.error(err);
-      if (err.code === "auth/invalid-credential") {
-        setError("Credenciales incorrectas.");
-      } else if (err.code === "auth/email-already-in-use") {
-        setError("Este correo electrónico ya está registrado.");
-      } else if (err.code === "auth/weak-password") {
-        setError("La contraseña debe tener al menos 6 caracteres.");
-      } else {
-        setError(err.message || "Ocurrió un error inesperado.");
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleGoogleSignIn = async () => {
     setError(null);
@@ -75,7 +33,7 @@ export default function LoginScreen({
     } catch (err: any) {
       console.error(err);
       setError(
-        "No se pudo completar el inicio de sesión con Google. Esto suele deberse a bloqueos de cookies de terceros en el iframe de desarrollo. Puedes usar el modo correo o el modo offline abajo.",
+        "No se pudo completar el inicio de sesión con Google. Esto suele deberse a bloqueos de cookies de terceros. Intenta de nuevo.",
       );
     } finally {
       setLoading(false);
@@ -144,112 +102,46 @@ export default function LoginScreen({
           </div>
         )}
 
-        <form onSubmit={handleEmailAuth} className="space-y-4">
-          <div>
-            <label className="block text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1.5 ml-1">
-              Correo Electrónico
-            </label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="nombre@ejemplo.com"
-              className="w-full px-4 py-2.5 rounded-full bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-zinc-500 outline-none transition-all text-xs font-medium focus:border-primary dark:focus:border-primary focus:bg-white dark:focus:bg-black"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-widest mb-1.5 ml-1">
-              Contraseña
-            </label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full px-4 py-2.5 rounded-full bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-zinc-500 outline-none transition-all text-xs font-medium focus:border-primary dark:focus:border-primary focus:bg-white dark:focus:bg-black"
-              required
-            />
-          </div>
-
-          <Captcha
-            onVerify={setCaptchaVerified}
-            darkMode={darkMode}
-          />
-
-          <button
-            type="submit"
-            disabled={loading || !captchaVerified}
-            className="w-full py-3 px-4 rounded-full bg-primary hover:bg-[#1557b0] dark:hover:bg-[#a8c7fa] text-white dark:text-blue-950 dark:text-primary-on-container font-bold text-xs tracking-wide uppercase transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 shadow-sm"
-          >
-            {loading ? (
-              <span className="w-4 h-4 border-2 border-white dark:border-[#041e49] border-t-transparent rounded-full animate-spin"></span>
-            ) : isRegistering ? (
-              <>
-                <UserPlus className="w-4 h-4" />
-                Registrarse
-              </>
-            ) : (
-              <>
-                <LogIn className="w-4 h-4" />
-                Iniciar Sesión
-              </>
-            )}
-          </button>
-        </form>
-
-        {/* Google Sign In Option */}
-        <div className="relative my-5 text-center">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-slate-200 dark:border-zinc-800"></div>
-          </div>
-          <span className="relative px-3.5 text-[9px] font-bold tracking-widest text-slate-400 dark:text-zinc-500 bg-white dark:bg-black">
-            O CONTINÚA CON
-          </span>
-        </div>
-
         <button
           onClick={handleGoogleSignIn}
           disabled={loading}
-          className="w-full py-2.5 px-4 rounded-full bg-slate-50 dark:bg-zinc-900 hover:bg-slate-100 dark:hover:bg-zinc-800 border border-slate-200 dark:border-zinc-800 font-bold text-xs text-slate-900 dark:text-white tracking-wide uppercase transition-all flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50 shadow-2xs"
+          className="w-full py-3.5 px-4 rounded-full bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 border-2 border-primary font-bold text-xs text-slate-900 dark:text-white tracking-wide uppercase transition-all flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50 shadow-md"
         >
-          <svg
-            version="1.1"
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 48 48"
-            className="w-4 h-4 shrink-0"
-          >
-            <path
-              fill="#EA4335"
-              d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-            ></path>
-            <path
-              fill="#4285F4"
-              d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-            ></path>
-            <path
-              fill="#FBBC05"
-              d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-            ></path>
-            <path
-              fill="#34A853"
-              d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-            ></path>
-          </svg>
-          Sincronizar Google Workspace
+          {loading ? (
+            <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin"></span>
+          ) : (
+            <>
+              <svg
+                version="1.1"
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 48 48"
+                className="w-4 h-4 shrink-0"
+              >
+                <path
+                  fill="#EA4335"
+                  d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                ></path>
+                <path
+                  fill="#4285F4"
+                  d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                ></path>
+                <path
+                  fill="#FBBC05"
+                  d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                ></path>
+                <path
+                  fill="#34A853"
+                  d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                ></path>
+              </svg>
+              Iniciar Sesión con Google
+            </>
+          )}
         </button>
 
-        <div className="mt-5 text-center">
-          <button
-            onClick={() => setIsRegistering(!isRegistering)}
-            className="text-primary dark:text-primary hover:underline text-xs font-semibold transition-all focus:outline-none"
-          >
-            {isRegistering
-              ? "¿Ya tienes cuenta? Inicia sesión"
-              : "¿No tienes cuenta? Regístrate aquí"}
-          </button>
-        </div>
+        <p className="mt-5 text-center text-slate-400 dark:text-zinc-500 text-[11px] font-medium">
+          Sincroniza tu cuenta de Google Workspace para acceder a tus datos.
+        </p>
       </div>
     </div>
   );

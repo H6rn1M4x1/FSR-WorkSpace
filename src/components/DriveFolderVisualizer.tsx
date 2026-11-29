@@ -60,7 +60,6 @@ import {
 import {
   googleSignIn,
   getAccessToken,
-  logout as firebaseLogout,
   initAuth,
   auth,
   triggerSilentReauth,
@@ -844,7 +843,9 @@ export default function DriveFolderVisualizer({
   };
 
   const handleDisconnect = async () => {
-    await firebaseLogout();
+    // Solo desconecta Google Drive de esta pantalla — nunca debe cerrar la sesión general de
+    // la app (eso era lo que obligaba a reiniciar sesión desde cero por algo que solo afecta
+    // a Facultad, aunque la sesión principal siguiera válida).
     setToken(null);
     setUser(null);
     setCurrentFolderId(null);

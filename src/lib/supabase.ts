@@ -98,7 +98,7 @@ export const initNativeGoogleAuthListener = () => {
       const oauthError = fragmentParams.get("error") || queryParams.get("error");
       if (oauthError) {
         try {
-          localStorage.setItem(REAUTH_BLOCKED_KEY, "1");
+          localStorage.setItem(REAUTH_BLOCKED_KEY, String(Date.now()));
           localStorage.setItem(REAUTH_NOTICE_PENDING_KEY, "1");
           sessionStorage.removeItem(REDIRECT_PENDING_KEY);
         } catch (_) {}
@@ -254,8 +254,13 @@ const REAUTH_COOLDOWN_MS = 2 * 60 * 1000;
 // nuevo — sin esto, cada 2 minutos (o apenas se detecta un 401 de Drive) la pestaña entera se
 // navegaba sola hacia Google y volvía con un error en la URL, interrumpiendo al usuario sin
 // arreglar nada. Con este flag, en vez de reintentar en loop, se corta ahí y se deja el cartel
-// normal de "Iniciar sesión con Google" para que lo resuelva con un clic cuando quiera.
+// normal de "Iniciar sesión con Google" para que lo resuelva con un clic cuando quiera. El
+// bloqueo expira solo (ver REAUTH_BLOCKED_TTL_MS): un "interaction_required" de una sola vez
+// (p. ej. un hipo transitorio del navegador in-app) no debe dejar los reintentos automáticos
+// apagados para siempre — eso era lo que, combinado con el refresco en segundo plano restringido
+// a la pestaña oculta, terminaba obligando a reconectar a mano una y otra vez en sesiones largas.
 const REAUTH_BLOCKED_KEY = "google_silent_reauth_blocked";
+const REAUTH_BLOCKED_TTL_MS = 30 * 60 * 1000;
 const REAUTH_NOTICE_PENDING_KEY = "google_silent_reauth_notice_pending";
 
 // Google puede devolver el refresco silencioso con un error en la URL (?error=interaction_required
@@ -268,7 +273,7 @@ const consumeOAuthErrorFromUrl = () => {
   try {
     const hasError = /[?&#]error=/.test(window.location.search) || /[?&#]error=/.test(window.location.hash);
     if (!hasError) return;
-    localStorage.setItem(REAUTH_BLOCKED_KEY, "1");
+    localStorage.setItem(REAUTH_BLOCKED_KEY, String(Date.now()));
     localStorage.setItem(REAUTH_NOTICE_PENDING_KEY, "1");
     sessionStorage.removeItem(REDIRECT_PENDING_KEY);
     window.history.replaceState(null, "", window.location.pathname);
@@ -305,7 +310,8 @@ const tokenAgeMs = (): number => {
 // a mano en vez de asumir que esto lo va a arreglar solo.
 export const triggerSilentReauth = (): boolean => {
   try {
-    if (localStorage.getItem(REAUTH_BLOCKED_KEY)) return false; // Google ya pidió interacción manual
+    const blockedAt = Number(localStorage.getItem(REAUTH_BLOCKED_KEY) || 0);
+    if (blockedAt && Date.now() - blockedAt < REAUTH_BLOCKED_TTL_MS) return false; // Google pidió interacción manual hace poco
     if (sessionStorage.getItem(REDIRECT_PENDING_KEY)) return false; // ya hay uno en curso
     const lastAttempt = Number(sessionStorage.getItem(LAST_ATTEMPT_KEY) || 0);
     if (Date.now() - lastAttempt < REAUTH_COOLDOWN_MS) return false; // ya se probó hace poco
@@ -324,22 +330,24 @@ let backgroundRefreshStarted = false;
 // El access token de Google (provider_token) dura ~1 hora y Supabase no lo renueva solo, así
 // que sin esto cualquier llamada a Drive después de esa hora fallaba con 401 y obligaba a
 // reconectar la cuenta a mano. Esto arranca (una sola vez) un chequeo periódico que lo refresca
-// en segundo plano antes de que venza, SOLO mientras la pestaña está oculta — nunca mientras el
-// usuario la está mirando. Antes había un "respaldo" que, pasados ~55 min sin que la pestaña
-// pasara a segundo plano ni una vez, forzaba el refresco (y su recarga de página) igual aunque
-// estuviera visible — en mobile, donde es común tener la pestaña siempre en primer plano durante
-// sesiones largas, eso terminaba siendo la recarga molesta que interrumpía al usuario a mitad de
-// uso. Si el token se vence sin haber podido renovarse en segundo plano, queda en manos del
-// camino reactivo (triggerSilentReauth llamado por quien detecta un 401 real de Drive, en
-// workspace.ts/DriveFolderVisualizer.tsx/AppointmentsView.tsx) — ahí si corresponde recargar,
-// porque hay un motivo concreto y el usuario ve el aviso correspondiente.
+// en segundo plano antes de que venza. En la web, SOLO mientras la pestaña está oculta — ahí
+// silentGoogleReauth navega la propia pestaña, y antes había un "respaldo" que, pasados ~55 min
+// sin pasar a segundo plano ni una vez, forzaba esa misma recarga igual con la pestaña visible,
+// interrumpiendo al usuario a mitad de uso. En nativo (la app empaquetada) silentGoogleReauth NO
+// recarga nada — abre y cierra un navegador in-app aparte sin tocar la pantalla actual — así que
+// ahí el refresco corre también con la app visible: sin esto, una sección que se usa de forma
+// continua durante más de una hora (como leer apuntes en "Facultad") vencía el token en plena
+// vista sin que este chequeo lo salvara, dejando todo en manos del camino reactivo justo en el
+// peor momento (una sesión larga y activa). Si el token igual se vence sin haber podido
+// renovarse acá, queda en manos del camino reactivo (triggerSilentReauth llamado por quien
+// detecta un 401 real de Drive, en workspace.ts/DriveFolderVisualizer.tsx/AppointmentsView.tsx).
 const ensureBackgroundTokenRefresh = () => {
   if (backgroundRefreshStarted || typeof window === "undefined") return;
   backgroundRefreshStarted = true;
 
   const maybeRefresh = () => {
     if (!readCachedProviderToken()) return;
-    if (document.visibilityState !== "hidden") return;
+    if (!Capacitor.isNativePlatform() && document.visibilityState !== "hidden") return;
     if (tokenAgeMs() > TOKEN_MAX_AGE_MS) {
       triggerSilentReauth();
     }
