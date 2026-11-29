@@ -1,0 +1,27 @@
+name: Build Windows installer
+
+# Manual únicamente: no se dispara solo en cada push. Compilar el instalador
+# de Windows (electron-builder/NSIS) necesita correr en un runner Windows de
+# verdad — intentarlo vía Wine en Linux falla con un crash de Wine
+# incompatible con el entorno de desarrollo de este proyecto.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm ci
+
+      - run: npm run electron:build:win
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FSR-Workspace-Windows-Installer
+          path: release/*.exe
