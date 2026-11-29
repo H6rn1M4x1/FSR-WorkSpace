@@ -127,14 +127,14 @@ export function ExamsBlock({
 
   return (
     <div className={`scroll-reveal rounded-3xl border p-5 ${darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-zinc-150"}`}>
-      <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
         <div className="flex items-center gap-2">
           <GraduationCap className="w-4.5 h-4.5 text-primary" />
           <h3 className="font-extrabold text-sm">Exámenes Creados</h3>
         </div>
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
           {!combineMode && materiaOptions.length > 1 && (
-            <div className="w-36">
+            <div className="w-full sm:w-36">
               <CustomSelect
                 size="sm"
                 value={filterMateria}
@@ -145,7 +145,7 @@ export function ExamsBlock({
             </div>
           )}
           {!combineMode && instanciaOptions.length > 0 && (
-            <div className="w-40">
+            <div className="w-full sm:w-40">
               <CustomSelect
                 size="sm"
                 value={filterInstancia}
@@ -163,7 +163,7 @@ export function ExamsBlock({
               setCombineSelected(new Set());
               setCombineError(null);
             }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-all cursor-pointer bg-primary text-white dark:text-black hover:brightness-110 active:brightness-95`}
+            className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-all cursor-pointer bg-primary text-white dark:text-black hover:brightness-110 active:brightness-95 w-full sm:w-auto`}
           >
             <Combine className="w-3.5 h-3.5" />
             {combineMode ? "Cancelar" : "Combinar"}

@@ -64,6 +64,10 @@ interface NotesViewProps {
    *  indicada en el panel de detalle, lista para editar — usado por "Editar" en la miniatura de
    *  Notas Rápidas de Inicio. */
   autoSelectNote?: { id: string; nonce: number } | null;
+  /** Igual que autoOpenCompose, pero para el formulario de "nueva contraseña" de Caja Fuerte —
+   *  solo tiene efecto si ya se está parado en esa sub-pestaña (ver PasswordVaultPanel). */
+  autoOpenVaultAdd?: number;
+  onVaultAddHandled?: () => void;
 }
 
 // Paleta de color de nota: en vez de 8 colores sueltos sin relación entre sí, una escala del
@@ -672,6 +676,8 @@ export function NotesView({
   autoOpenCompose,
   onComposeHandled,
   autoSelectNote,
+  autoOpenVaultAdd,
+  onVaultAddHandled,
 }: NotesViewProps) {
   const {
     notes,
@@ -1614,6 +1620,8 @@ export function NotesView({
               darkMode={darkMode}
               twoFactorEnabled={twoFactor.enabled}
               twoFactorSecret={twoFactor.secret}
+              externalOpenNonce={autoOpenVaultAdd}
+              onExternalOpenHandled={onVaultAddHandled}
             />
           ) : isMobile ? (
             <div
@@ -1702,13 +1710,26 @@ export function NotesView({
           {/* Columna 1: barra lateral de carpetas — "Todas las notas" + cada carpeta propia.
               Cada fila de carpeta es también blanco de drop: soltar ahí una nota que se esté
               arrastrando (draggingId, ver el drag-and-drop de cada tarjeta) le asigna esa
-              carpeta. Contenido compartido con el drawer de mobile — ver renderFolderSidebarContent. */}
-          <div className="lg:sticky lg:top-4 space-y-3">{renderFolderSidebarContent(false)}</div>
+              carpeta. Contenido compartido con el drawer de mobile — ver renderFolderSidebarContent.
+              Sub-bloque sólido (no el fondo semi-transparente del bloque "Notas" que lo contiene),
+              por encima de ese fondo. */}
+          <div
+            className={`lg:sticky lg:top-4 rounded-2xl border p-3 space-y-3 ${
+              darkMode ? "bg-black border-zinc-800" : "bg-white border-slate-200"
+            }`}
+          >
+            {renderFolderSidebarContent(false)}
+          </div>
 
           {/* Columna 2: lista compacta de notas de la carpeta actual — clic en una la abre en el
               panel grande de la derecha. Ancho fijo (300px) para que entren cómodas al menos 2
-              tarjetas apiladas sin que la columna se achique. */}
-          <div className="space-y-4 min-w-0">
+              tarjetas apiladas sin que la columna se achique. Mismo sub-bloque sólido que la
+              columna de Carpetas. */}
+          <div
+            className={`rounded-2xl border p-3 space-y-4 min-w-0 ${
+              darkMode ? "bg-black border-zinc-800" : "bg-white border-slate-200"
+            }`}
+          >
             <motion.button
               type="button"
               whileTap={{ scale: 0.98 }}

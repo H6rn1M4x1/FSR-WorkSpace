@@ -1183,6 +1183,13 @@ export default function MealsView({
       onQuickAddHandled?.();
       return;
     }
+    if (activeSubTab === "lista_compras") {
+      setManualShopMercaderiaId("");
+      setManualShopQty("");
+      setShowAddManualShop(true);
+      onQuickAddHandled?.();
+      return;
+    }
     setEditingOrgId(null);
     setOrgFecha((activeSubTab === "planificador" && selectedCalendarDate) || autoOpenQuickAddDate || "");
     setOrgPlatoId("");
@@ -4454,7 +4461,7 @@ export default function MealsView({
                     setManualShopQty("");
                     setShowAddManualShop(true);
                   }}
-                  className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-primary hover:bg-primary-hover text-white dark:text-blue-950 text-xs font-bold cursor-pointer transition-all shadow-sm shrink-0 w-full sm:w-auto"
+                  className="hidden md:flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-primary hover:bg-primary-hover text-white dark:text-black text-xs font-bold cursor-pointer transition-all shadow-sm shrink-0 w-full sm:w-auto"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Item Manual</span>
