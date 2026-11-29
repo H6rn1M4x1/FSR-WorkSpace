@@ -797,17 +797,14 @@ export default function TopNavbar({
                 type="button"
                 onClick={() => {
                   // Si ya estás parado en una sección que tiene su propio formulario de "nuevo"
-                  // (Turnos/Finanzas/Universidad/Salud/Comidas/Notas), el "+" lo abre directo ahí
-                  // mismo en vez de mostrar la lista genérica — esas secciones ya no tienen su
-                  // propio botón de carga en mobile, así que el "+" pasa a cumplir esa función.
-                  // Excepción: Notas > Caja Fuerte no tiene "nueva nota" (es otra UI, de
-                  // contraseñas), así que ahí cae al menú genérico, igual que antes. Solo en
-                  // Inicio (o en secciones sin formulario propio) sigue mostrando el menú con las
-                  // 5 opciones, igual que siempre.
-                  const directCategory =
-                    currentTab === "notes" && activeSubTab === "vault"
-                      ? undefined
-                      : TAB_TO_QUICK_ADD_CATEGORY[currentTab];
+                  // (Turnos/Finanzas/Universidad/Salud/Comidas/Notas, Caja Fuerte incluida), el
+                  // "+" lo abre directo ahí mismo en vez de mostrar la lista genérica — esas
+                  // secciones ya no tienen su propio botón de carga en mobile, así que el "+"
+                  // pasa a cumplir esa función (ver App.tsx/handleQuickAdd, que distingue Notas
+                  // de Caja Fuerte por activeSubTab). Solo en Inicio (o en secciones sin
+                  // formulario propio) sigue mostrando el menú con las 5 opciones, igual que
+                  // siempre.
+                  const directCategory = TAB_TO_QUICK_ADD_CATEGORY[currentTab];
                   if (directCategory) {
                     onQuickAdd(directCategory);
                     setMobileMenuOpen(false);

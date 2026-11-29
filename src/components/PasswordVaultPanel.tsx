@@ -39,6 +39,11 @@ interface PasswordVaultPanelProps {
   darkMode?: boolean;
   twoFactorEnabled: boolean;
   twoFactorSecret: string;
+  // Cambia (nonce distinto cada vez) para abrir directo el formulario de "nueva contraseña" —
+  // usado por el "+" de la barra inferior en mobile, que ya no tiene acá su propio botón
+  // "Agregar".
+  externalOpenNonce?: number;
+  onExternalOpenHandled?: () => void;
 }
 
 const REVEAL_MS = 5 * 60 * 1000; // an unlocked password auto-hides itself after 5 minutes
@@ -154,6 +159,8 @@ export function PasswordVaultPanel({
   darkMode = false,
   twoFactorEnabled,
   twoFactorSecret,
+  externalOpenNonce,
+  onExternalOpenHandled,
 }: PasswordVaultPanelProps) {
   const { showToast } = useToast();
   const [masterPwInput, setMasterPwInput] = useState("");
@@ -165,6 +172,17 @@ export function PasswordVaultPanel({
   const [localError, setLocalError] = useState<string | null>(null);
 
   const [editingItem, setEditingItem] = useState<Partial<VaultItemDecrypted> | null>(null);
+  // "+" de la barra inferior en mobile: abre directo el formulario de "nueva contraseña" — solo
+  // tiene sentido si la caja fuerte ya está desbloqueada (si no, no hay ningún formulario que
+  // mostrar todavía).
+  useEffect(() => {
+    if (externalOpenNonce === undefined) return;
+    if (vault.status === "unlocked") {
+      setEditingItem({ site: "", username: "", password: "", url: "", notes: "" });
+    }
+    onExternalOpenHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalOpenNonce]);
   // Arrastre hacia abajo para cerrar (solo mobile, solo desde el agarre gris de arriba) — mismo
   // patrón que DetailModal.tsx.
   const dragControls = useDragControls();
@@ -733,14 +751,16 @@ export function PasswordVaultPanel({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <button type="button" onClick={() => vault.lock()} className={BTN_GHOST}>
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            {/* En mobile, "Bloquear"/"Importar" se reparten todo el ancho de la fila — ya no
+                comparten lugar con "Agregar" (abajo), que se movió al "+" de la barra inferior. */}
+            <button type="button" onClick={() => vault.lock()} className={`${BTN_GHOST} flex-1 sm:flex-none`}>
               <Lock className="w-3.5 h-3.5" /> Bloquear
             </button>
             <button
               type="button"
               onClick={() => importFileInputRef.current?.click()}
-              className={BTN_GHOST}
+              className={`${BTN_GHOST} flex-1 sm:flex-none`}
               title="Importar contraseñas exportadas desde tu navegador (Chrome, Edge, Firefox)"
             >
               <Upload className="w-3.5 h-3.5" /> Importar
@@ -757,7 +777,7 @@ export function PasswordVaultPanel({
               onClick={() =>
                 setEditingItem({ site: "", username: "", password: "", url: "", notes: "" })
               }
-              className={BTN_PRIMARY}
+              className="hidden md:flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-white font-bold text-xs cursor-pointer transition-all shadow-md disabled:opacity-50"
             >
               <Plus className="w-4 h-4" /> Agregar
             </button>

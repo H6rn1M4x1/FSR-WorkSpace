@@ -4907,12 +4907,12 @@ export default function HealthView({
                 }`}
               >
                 <div>
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="flex items-center gap-2">
-                      <Droplets className="w-5 h-5 text-primary" />
-                      <h3 className="font-bold text-md">Registro de Hidratación</h3>
+                  <div className="flex items-center justify-between gap-2 mb-4">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Droplets className="w-5 h-5 text-primary shrink-0" />
+                      <h3 className="font-bold text-md truncate">Registro de Hidratación</h3>
                     </div>
-                    <span className="text-[10px] uppercase font-bold text-primary bg-primary/10 px-2.5 py-1 rounded-full border border-primary/20">
+                    <span className="text-[10px] uppercase font-bold text-primary bg-primary/10 px-2.5 py-1 rounded-full border border-primary/20 shrink-0 whitespace-nowrap">
                       Vasos de Agua
                     </span>
                   </div>
@@ -5047,12 +5047,12 @@ export default function HealthView({
 
                         {/* Calendario Semanal de Cumplimiento */}
                         <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-1.5 text-xs font-extrabold text-zinc-500 dark:text-zinc-400">
-                              <CalendarDays className="w-3.5 h-3.5 text-primary" />
-                              <span className="uppercase text-[10px] tracking-wider">Cumplimiento Semanal</span>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-xs font-extrabold text-zinc-500 dark:text-zinc-400 min-w-0">
+                              <CalendarDays className="w-3.5 h-3.5 text-primary shrink-0" />
+                              <span className="uppercase text-[10px] tracking-wider truncate">Cumplimiento Semanal</span>
                             </div>
-                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 shrink-0 whitespace-nowrap">
                               {completedHydrationDaysCount}/7 días cumplidos
                             </span>
                           </div>
@@ -5122,12 +5122,12 @@ export default function HealthView({
                 }`}
               >
                 <div>
-                  <div className="flex items-center justify-between mb-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
                     <div className="flex items-center gap-2">
                       <TrendingUp className="w-5 h-5 text-primary" />
                       <h3 className="font-bold text-md">Evolución Corporal & Peso</h3>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 w-full sm:w-auto">
                       <button
                         onClick={() => {
                           setEditingMedidaId(null);
@@ -5138,7 +5138,7 @@ export default function HealthView({
                           setMedCuello(metabolicProfile.cuello || "");
                           setShowMedidasModal(true);
                         }}
-                        className="px-4 py-2 bg-primary hover:bg-primary-hover text-white dark:text-black text-xs font-bold rounded-full flex items-center gap-1.5 cursor-pointer transition-all shadow-md shadow-primary/10 hover:scale-[1.02] active:scale-[0.98]"
+                        className="w-full sm:w-auto px-4 py-2 bg-primary hover:bg-primary-hover text-white dark:text-black text-xs font-bold rounded-full flex items-center justify-center gap-1.5 cursor-pointer transition-all shadow-md shadow-primary/10 hover:scale-[1.02] active:scale-[0.98]"
                       >
                         <Scale className="w-4 h-4" />
                         <span>Registrar Peso / Medidas</span>
@@ -5487,7 +5487,7 @@ export default function HealthView({
                       </div>
                       <button
                         onClick={handleOpenActividadModal}
-                        className="px-4 py-2.5 bg-primary hover:bg-primary-hover text-white text-xs font-extrabold rounded-full flex items-center gap-2 shadow-md shadow-primary/20 hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
+                        className="hidden md:flex px-4 py-2.5 bg-primary hover:bg-primary-hover text-white text-xs font-extrabold rounded-full items-center gap-2 shadow-md shadow-primary/20 hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
                       >
                         <Plus className="w-4 h-4 stroke-[3px]" />
                         <span>Añadir Actividad</span>

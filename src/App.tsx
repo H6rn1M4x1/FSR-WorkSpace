@@ -415,8 +415,14 @@ export default function App() {
     // Notas no navega a ningún lado — el "+" solo la dispara estando ya parado en esa sección
     // (ver TAB_TO_QUICK_ADD_CATEGORY en TopNavbar.tsx), así que reusa el mismo mecanismo que ya
     // tiene el "+" de la miniatura de Notas Rápidas de Inicio, sin tocar currentTab/activeSubTab.
+    // Caja Fuerte (activeSubTab === "vault") es otra UI (contraseñas, no notas), así que ahí el
+    // "+" dispara su propio nonce en vez del de "nueva nota".
     if (category === "notas") {
-      setQuickNoteComposeNonce(Date.now());
+      if (activeSubTab === "vault") {
+        setQuickVaultAddNonce(Date.now());
+      } else {
+        setQuickNoteComposeNonce(Date.now());
+      }
       return;
     }
     // Si ya estás parado en una sub-pestaña con su propio formulario de "nuevo" (Gimnasio >
@@ -429,7 +435,7 @@ export default function App() {
         ? { tab: "health", subTab: activeSubTab }
         : category === "universidad" && (activeSubTab === "horario" || activeSubTab === "informacion_materias")
           ? { tab: "academic", subTab: activeSubTab }
-          : category === "comidas" && (activeSubTab === "planificador" || activeSubTab === "creacion_comidas")
+          : category === "comidas" && (activeSubTab === "planificador" || activeSubTab === "creacion_comidas" || activeSubTab === "lista_compras")
             ? { tab: "meals", subTab: activeSubTab }
             : category === "finanzas" && activeSubTab === "pagos_mensuales"
               ? { tab: "finances", subTab: "pagos_mensuales" }
@@ -583,6 +589,10 @@ export default function App() {
     setActiveSubTab("quick");
     setQuickNoteComposeNonce(Date.now());
   };
+
+  // "+" de la barra inferior en mobile, estando parado en Notas > Caja Fuerte: abre directo el
+  // formulario de "nueva contraseña" en vez del de "nueva nota" (ver handleQuickAdd más abajo).
+  const [quickVaultAddNonce, setQuickVaultAddNonce] = useState<number | undefined>(undefined);
 
   // "Editar" en la miniatura de Notas Rápidas de Inicio — navega a Notas Rápidas con esa nota ya
   // seleccionada en el panel de detalle, lista para editar (en vez de editarla ahí mismo en el
@@ -3048,6 +3058,8 @@ export default function App() {
                   autoOpenCompose={quickNoteComposeNonce}
                   onComposeHandled={() => setQuickNoteComposeNonce(undefined)}
                   autoSelectNote={quickNoteEditTarget}
+                  autoOpenVaultAdd={quickVaultAddNonce}
+                  onVaultAddHandled={() => setQuickVaultAddNonce(undefined)}
                   vault={vault}
                 />
               )}

@@ -1661,93 +1661,51 @@ export function EventsView({ userId, darkMode = false, turnosCompromisos, setTur
         )}
       </div>
 
-      {/* Modal "ver detalle" de un evento de San Juan — por portal, con toda la info (foto
-          grande, título, ubicación, fecha) y un link al sitio original. */}
-      {typeof document !== "undefined" &&
-        createPortal(
-          <AnimatePresence>
-            {expandedSjEvent && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.18 }}
-                className="fixed inset-0 z-[999] flex items-center justify-center p-4 bg-black/60"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setExpandedSjEvent(null);
-                }}
-                onContextMenu={(e) => {
-                  // El clic derecho afuera también debe cerrar el modal, en vez de abrir el menú
-                  // contextual nativo del navegador sobre el fondo oscuro.
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setExpandedSjEvent(null);
-                }}
-              >
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.96, y: 12 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.96, y: 12 }}
-                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                  onClick={(e) => e.stopPropagation()}
-                  onContextMenu={(e) => e.stopPropagation()}
-                  className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 force-solid-bg shadow-2xl"
-                >
-                  <div className="relative w-full h-48 shrink-0 flex items-center justify-center bg-slate-100 dark:bg-zinc-800">
-                    {expandedSjEvent.imageUrl ? (
-                      <img
-                        src={expandedSjEvent.imageUrl}
-                        alt={expandedSjEvent.title}
-                        className="w-full h-full object-cover"
-                        onError={(e) => { e.currentTarget.style.display = "none"; }}
-                      />
-                    ) : (
-                      <MapPin className="w-10 h-10 text-zinc-400" />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setExpandedSjEvent(null)}
-                      className="absolute top-2 right-2 p-1.5 rounded-full bg-black/50 hover:bg-black/70 text-white cursor-pointer"
-                      title="Cerrar"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <div className="p-5 space-y-3">
-                    <h3 className="text-lg font-extrabold text-zinc-900 dark:text-white">
-                      {expandedSjEvent.title}
-                    </h3>
-                    {expandedSjEvent.location && (
-                      <p className="text-sm text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
-                        <MapPin className="w-4 h-4 text-primary shrink-0" />
-                        {expandedSjEvent.location}
-                      </p>
-                    )}
-                    {expandedSjEvent.rawDate && (
-                      <p className="text-sm text-primary font-bold flex items-center gap-1.5">
-                        <CalendarIcon className="w-4 h-4 shrink-0" />
-                        {expandedSjEvent.rawDate}
-                      </p>
-                    )}
-                    {expandedSjEvent.sourceUrl && (
-                      <a
-                        href={expandedSjEvent.sourceUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs font-bold text-primary hover:underline pt-1"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        Ver en el sitio original
-                      </a>
-                    )}
-                  </div>
-                </motion.div>
-              </motion.div>
+      {/* Detalle de un evento de San Juan — mismo DetailModal (hoja inferior en mobile, diálogo
+          centrado en desktop) que ya usan Turnos/Finanzas/Universidad/Salud/Comidas/Notificaciones,
+          en vez de un diálogo centrado aparte con otra animación. */}
+      <DetailModal
+        isOpen={!!expandedSjEvent}
+        onClose={() => setExpandedSjEvent(null)}
+        title={expandedSjEvent?.title}
+        icon={MapPin}
+      >
+        {expandedSjEvent && (
+          <>
+            {expandedSjEvent.imageUrl && (
+              <img
+                src={expandedSjEvent.imageUrl}
+                alt={expandedSjEvent.title}
+                className="w-full h-48 rounded-2xl object-cover border border-slate-200 dark:border-zinc-800"
+                onError={(e) => { e.currentTarget.style.display = "none"; }}
+              />
             )}
-          </AnimatePresence>,
-          document.body
+            <DetailBlockGrid>
+              {expandedSjEvent.location && (
+                <DetailBlock icon={MapPin} label="Ubicación" span>
+                  {expandedSjEvent.location}
+                </DetailBlock>
+              )}
+              {expandedSjEvent.rawDate && (
+                <DetailBlock icon={CalendarIcon} label="Fecha" tone="primary" span>
+                  {expandedSjEvent.rawDate}
+                </DetailBlock>
+              )}
+            </DetailBlockGrid>
+            {expandedSjEvent.sourceUrl && (
+              <a
+                href={expandedSjEvent.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-primary hover:underline"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Ver en el sitio original
+              </a>
+            )}
+          </>
         )}
+      </DetailModal>
 
       {/* Fútbol y NBA: mismo comportamiento (pestañas de día, tus equipos / competencias que
           seguís, scroll con animación), cada una su propia tarjeta e independiente entre sí. */}
