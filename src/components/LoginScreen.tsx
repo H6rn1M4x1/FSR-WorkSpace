@@ -5,6 +5,7 @@ import Dither from "./Dither";
 import PixelBlast from "./PixelBlast";
 import Plasma from "./Plasma";
 import Logo from "./Logo";
+import Captcha from "./Captcha";
 
 interface LoginScreenProps {
   onLoginSuccess: (user: any, token: string | null) => void;
@@ -21,8 +22,16 @@ export default function LoginScreen({
 }: LoginScreenProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [captchaVerified, setCaptchaVerified] = useState(false);
 
   const handleGoogleSignIn = async () => {
+    // Defensa en profundidad: además de deshabilitar el botón mientras no esté verificado, se
+    // vuelve a chequear acá adentro — así ninguna otra vía (ej. un Enter en un campo, o un
+    // cambio futuro que agregue otro disparador) puede saltarse la verificación.
+    if (!captchaVerified) {
+      setError("Por favor completa la verificación de seguridad antes de continuar.");
+      return;
+    }
     setError(null);
     setLoading(true);
     try {
@@ -102,10 +111,12 @@ export default function LoginScreen({
           </div>
         )}
 
+        <Captcha onVerify={setCaptchaVerified} darkMode={darkMode} />
+
         <button
           onClick={handleGoogleSignIn}
-          disabled={loading}
-          className="w-full py-3.5 px-4 rounded-full bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 border-2 border-primary font-bold text-xs text-slate-900 dark:text-white tracking-wide uppercase transition-all flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50 shadow-md"
+          disabled={loading || !captchaVerified}
+          className="w-full mt-4 py-3.5 px-4 rounded-full bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 border-2 border-primary font-bold text-xs text-slate-900 dark:text-white tracking-wide uppercase transition-all flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50 shadow-md"
         >
           {loading ? (
             <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin"></span>
