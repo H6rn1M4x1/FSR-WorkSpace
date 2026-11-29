@@ -30,7 +30,6 @@ import {
   Pause,
   SkipBack,
   SkipForward,
-  Music2,
   Battery,
   BatteryCharging,
   Timer,
@@ -441,10 +440,12 @@ function NowPlayingWidget({
   media,
   theme,
   onControl,
+  isDark,
 }: {
   media: MediaInfo | null;
   theme: Theme;
   onControl: (action: "playpause" | "next" | "previous") => void;
+  isDark: boolean;
 }) {
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const lyricsKeyRef = useRef<string>("");
@@ -514,7 +515,7 @@ function NowPlayingWidget({
           <img src={thumbnailUri} alt="" className="w-9 h-9 rounded-lg object-cover shrink-0" />
         ) : (
           <div className="w-9 h-9 rounded-lg bg-primary/15 flex items-center justify-center shrink-0">
-            <Music2 className="w-4 h-4 text-primary" />
+            <Logo darkMode={isDark} size="sm" />
           </div>
         )}
         <div className="min-w-0 flex-1">
@@ -619,10 +620,12 @@ function MediaToastContent({
   media,
   theme,
   onControl,
+  isDark,
 }: {
   media: MediaInfo;
   theme: Theme;
   onControl: (action: "playpause" | "next" | "previous") => void;
+  isDark: boolean;
 }) {
   const thumbnailUri = mediaThumbnailUri(media);
   const isPlaying = media.status === MEDIA_STATUS_PLAYING;
@@ -636,7 +639,7 @@ function MediaToastContent({
           <img src={thumbnailUri} alt="" className="w-12 h-12 rounded-xl object-cover shrink-0" />
         ) : (
           <div className="w-12 h-12 rounded-xl bg-primary/15 flex items-center justify-center shrink-0">
-            <Music2 className="w-5 h-5 text-primary" />
+            <Logo darkMode={isDark} size="sm" />
           </div>
         )}
         <div className="min-w-0 flex-1">
@@ -1801,7 +1804,7 @@ export default function DockApp() {
           ) : !expanded && collapsedVariant === "mediaToast" && mediaInfo?.hasSession ? (
             // Aviso grande que se abre solo al cambiar lo que suena (punto 2.1 pedido, round 12).
             <motion.div key="media-toast" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={CONTENT_TRANSITION} className="w-full h-full">
-              <MediaToastContent media={mediaInfo} theme={theme} onControl={handleMediaControl} />
+              <MediaToastContent media={mediaInfo} theme={theme} onControl={handleMediaControl} isDark={isDark} />
             </motion.div>
           ) : !expanded && collapsedVariant === "focusToast" && focusToast ? (
             // Aviso al arrancar/pausar/terminar el foco (punto 2/3 pedidos, round 13).
@@ -1879,6 +1882,10 @@ export default function DockApp() {
                     <span className="flex-1 text-left truncate">Inicio</span>
                   </motion.button>
 
+                  {/* Mismo estilo de tarjeta que usa la grilla de secciones en mobile (ver
+                      TopNavbar.tsx, el menú expandido "más secciones": rounded-2xl, fondo sutil,
+                      sombra y leve escala al pasar el mouse) en vez de la fila de lista plana que
+                      tenía antes (punto pedido, round 16). */}
                   {SECTIONS.map(({ key, label, icon: Icon }) => {
                     const count = pendingCountOf(filteredByKey[key]);
                     const active = section === key;
@@ -1886,16 +1893,17 @@ export default function DockApp() {
                       <motion.button
                         key={key}
                         type="button"
+                        whileHover={{ scale: 1.03 }}
                         whileTap={{ scale: 0.96 }}
                         onClick={() => handleSectionClick(key)}
-                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm transition-colors cursor-pointer ${
-                          active ? "bg-primary text-white" : `${theme.navInactive} ${theme.hover}`
+                        className={`flex items-center gap-2.5 px-3 py-2.5 my-0.5 rounded-2xl text-sm font-semibold shadow-sm active:shadow-inner transition-all cursor-pointer ${
+                          active ? "bg-primary text-white" : `${theme.subtle} ${theme.navInactive} ${theme.hover}`
                         }`}
                       >
                         <Icon className="w-4 h-4 shrink-0" />
                         <span className="flex-1 text-left truncate">{label}</span>
                         {count > 0 && (
-                          <span className={`text-[10px] font-bold rounded-full px-1.5 py-0.5 ${active ? "bg-white/25" : theme.subtle}`}>{count}</span>
+                          <span className={`text-[10px] font-bold rounded-full px-1.5 py-0.5 ${active ? "bg-white/25" : theme.solidBlock}`}>{count}</span>
                         )}
                       </motion.button>
                     );
@@ -1970,7 +1978,7 @@ export default function DockApp() {
               {/* Contenido: Inicio (reloj + todo mezclado) o la sección elegida. */}
               <div className="flex-1 h-full flex flex-col min-w-0 relative">
                 {!section && <LiveClock />}
-                {!section && <NowPlayingWidget media={mediaInfo} theme={theme} onControl={handleMediaControl} />}
+                {!section && <NowPlayingWidget media={mediaInfo} theme={theme} onControl={handleMediaControl} isDark={isDark} />}
                 {/* El foco va en Académico, no en Inicio (punto 2 pedido, round 13) — el estado
                     vive en DockApp (ver más arriba), este componente es solo la vista. */}
                 {section === "academico" && (
