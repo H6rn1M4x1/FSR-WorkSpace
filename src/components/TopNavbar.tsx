@@ -549,6 +549,37 @@ export default function TopNavbar({
   const subMenuScrollRef = useRef<HTMLDivElement>(null);
   const subMenuButtonRefs = useRef<{ [key: string]: HTMLButtonElement | null }>({});
 
+  // Nav principal (Inicio/Turnos/Finanzas/Universidad/Salud/Comidas/Notas) en desktop: con las 7
+  // pestañas de etiqueta completa, una ventana angosta (ej. un monitor vertical) no le entra el
+  // ancho mínimo que el nav pedía (md:min-w-fit md:overflow-visible), y como la fila no hace
+  // wrap, terminaba empujando/tapando los botones de chat, notificaciones y ajustes de la punta
+  // derecha. Mismo mecanismo de scroll con flechas que ya usa el sub-menú de abajo (ver
+  // subMenuScrollRef), pero sin autoseleccionar pestañas al desplazar — acá alcanza con poder
+  // llegar a la que falta y tocarla.
+  const [showMainNavLeftArrow, setShowMainNavLeftArrow] = useState(false);
+  const [showMainNavRightArrow, setShowMainNavRightArrow] = useState(false);
+  const mainNavScrollRef = useRef<HTMLDivElement>(null);
+
+  const updateMainNavScrollButtons = () => {
+    if (mainNavScrollRef.current) {
+      const { scrollLeft, scrollWidth, clientWidth } = mainNavScrollRef.current;
+      setShowMainNavLeftArrow(scrollLeft > 2);
+      setShowMainNavRightArrow(scrollLeft + clientWidth < scrollWidth - 4);
+    } else {
+      setShowMainNavLeftArrow(false);
+      setShowMainNavRightArrow(false);
+    }
+  };
+
+  const handleScrollMainNav = (direction: "left" | "right") => {
+    if (!mainNavScrollRef.current) return;
+    const scrollAmount = 160;
+    mainNavScrollRef.current.scrollBy({
+      left: direction === "left" ? -scrollAmount : scrollAmount,
+      behavior: "smooth",
+    });
+  };
+
   const scrollToSubMenuButton = (buttonEl: HTMLElement | null) => {
     if (!buttonEl || !subMenuScrollRef.current) return;
     const container = subMenuScrollRef.current;
@@ -650,6 +681,18 @@ export default function TopNavbar({
     { id: "notes", label: "Notas", icon: StickyNote },
   ].filter((item) => item.id === "home" || menuVisibility?.[item.id] !== false);
 
+  useEffect(() => {
+    const timeoutId = setTimeout(() => {
+      updateMainNavScrollButtons();
+    }, 150);
+
+    window.addEventListener("resize", updateMainNavScrollButtons);
+    return () => {
+      clearTimeout(timeoutId);
+      window.removeEventListener("resize", updateMainNavScrollButtons);
+    };
+  }, [menuItems.length]);
+
   return (
     <header
       ref={notificationsRef}
@@ -694,12 +737,35 @@ export default function TopNavbar({
             <Logo darkMode={darkMode} size="sm" className="shrink-0" />
           </div>
 
+          {/* Flecha izquierda del nav principal — solo desktop, solo cuando hay contenido
+              desplazado a la izquierda (ver updateMainNavScrollButtons). En un monitor ancho
+              nunca se renderiza: las 7 pestañas entran sin desbordar y showMainNavLeftArrow
+              queda en false. */}
+          {showMainNavLeftArrow && (
+            <button
+              type="button"
+              onClick={() => handleScrollMainNav("left")}
+              className="hidden md:flex p-1.5 rounded-full bg-white/90 dark:bg-zinc-900/95 border border-zinc-200/60 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:text-primary dark:hover:text-white transition-all cursor-pointer items-center justify-center shrink-0 z-20"
+              title="Desplazar a la izquierda"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          )}
+
           {/* Navegación principal. En desktop se ven las 7 secciones con etiqueta, como siempre.
               En mobile solo quedan Inicio/Turnos/Finanzas (ícono más grande, ya que ahora sobra
               espacio) — Universidad/Salud/Comidas/Notas se sacaron de acá y solo se llega a ellas
               desde el botón de grilla de al lado (ver "más secciones" más abajo), que ocupa el
-              lugar justo después de Finanzas. */}
-          <nav className="flex items-center gap-1 bg-zinc-500/5 dark:bg-white/5 p-1 rounded-full border border-zinc-200/40 dark:border-white/5 relative flex-1 min-w-0 overflow-x-auto no-scrollbar md:flex-initial md:min-w-fit md:overflow-visible">
+              lugar justo después de Finanzas.
+              flex-1/min-w-0/overflow-x-auto vale también en desktop (sin override md:) para que
+              en una ventana angosta (ej. un monitor vertical) el nav encoja y scrollee
+              internamente en vez de desbordar la fila y tapar los botones de chat/avisos/
+              ajustes de la punta derecha — ahí es donde entran las flechas de arriba/abajo. */}
+          <nav
+            ref={mainNavScrollRef}
+            onScroll={updateMainNavScrollButtons}
+            className="flex items-center gap-1 bg-zinc-500/5 dark:bg-white/5 p-1 rounded-full border border-zinc-200/40 dark:border-white/5 relative flex-1 min-w-0 overflow-x-auto no-scrollbar"
+          >
             {menuItems.map((item) => {
               const Icon = item.icon;
               // Con el menú de "más secciones" abierto (o Chat/Avisos/Ajustes, a los que solo se
@@ -778,6 +844,18 @@ export default function TopNavbar({
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <LayoutGrid className="w-5 h-5" />}
             </button>
           </nav>
+
+          {/* Flecha derecha del nav principal — mismo criterio que la izquierda de arriba. */}
+          {showMainNavRightArrow && (
+            <button
+              type="button"
+              onClick={() => handleScrollMainNav("right")}
+              className="hidden md:flex p-1.5 rounded-full bg-white/90 dark:bg-zinc-900/95 border border-zinc-200/60 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:text-primary dark:hover:text-white transition-all cursor-pointer items-center justify-center shrink-0 z-20"
+              title="Desplazar a la derecha"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          )}
 
           {/* Right Actions Header — chat/notificaciones/ajustes solo de md en adelante: en mobile
               viven dentro del menú expandido (ver más abajo), para que esta fila le deje todo el
