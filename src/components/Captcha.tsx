@@ -46,6 +46,18 @@ async function verifyTokenServerSide(token: string): Promise<boolean> {
   }
 }
 
+// La app de escritorio (Electron) sirve el contenido bajo su propio esquema de protocolo
+// (app://-, ver electron/main.cjs) en vez de un dominio https real — Cloudflare Turnstile valida
+// el origen contra los dominios permitidos del sitekey, y un esquema de protocolo propio nunca
+// puede matchear ahí (no es un tema de configuración: Turnstile no tiene forma de permitir
+// "app://" como dominio). Intentar cargarlo ahí siempre termina en "no se pudo cargar la
+// verificación" sin ningún reintento posible, así que directamente no se renderiza el widget en
+// ese contexto — queda la verificación de Google en el propio login con Google como única
+// barrera, igual que en cualquier app de escritorio instalada directamente por su dueño.
+const isElectron =
+  typeof window !== "undefined" &&
+  Boolean((window as unknown as { FSR_ELECTRON?: boolean }).FSR_ELECTRON);
+
 export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [verifying, setVerifying] = useState(false);
@@ -81,6 +93,11 @@ export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
   };
 
   useEffect(() => {
+    if (isElectron) {
+      onVerify(true);
+      return;
+    }
+
     let isMounted = true;
     let pollInterval: ReturnType<typeof setInterval> | undefined;
     let giveUpTimer: ReturnType<typeof setTimeout> | undefined;
@@ -111,6 +128,14 @@ export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [darkMode]);
+
+  if (isElectron) {
+    return (
+      <p className="w-full text-center text-[10px] text-slate-400 dark:text-zinc-500 font-medium">
+        La verificación de seguridad no aplica en la app de escritorio.
+      </p>
+    );
+  }
 
   return (
     <div className="w-full flex flex-col items-center justify-center">
