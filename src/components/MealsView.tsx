@@ -4231,8 +4231,11 @@ export default function MealsView({
             </div>
           </div>
 
-          {/* Table Container */}
-          <div className="hidden md:block overflow-x-auto rounded-2xl bg-white dark:bg-black/85 backdrop-blur-md border border-slate-100 dark:border-zinc-800/80">
+          {/* Table Container — el "hidden md:block" envuelve SOLO la tabla de escritorio; la
+              lista de tarjetas de mobile (más abajo) es hermana de la tabla, no hija, para que no
+              quede escondida también cuando esta tabla se oculta en mobile. */}
+          <div className="rounded-2xl bg-white dark:bg-black/85 backdrop-blur-md border border-slate-100 dark:border-zinc-800/80">
+          <div className="hidden md:block overflow-x-auto">
             <table
               id="organizacion-semanal-table"
               className="w-full text-left border-collapse min-w-[900px]"
@@ -4346,6 +4349,7 @@ export default function MealsView({
                   )}
                 </tbody>
               </table>
+          </div>
 
             <div className="md:hidden p-3 space-y-3">
               {organizacionTableLoading ? (
