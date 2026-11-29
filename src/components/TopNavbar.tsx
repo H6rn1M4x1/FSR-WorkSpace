@@ -559,6 +559,7 @@ export default function TopNavbar({
   const [showMainNavLeftArrow, setShowMainNavLeftArrow] = useState(false);
   const [showMainNavRightArrow, setShowMainNavRightArrow] = useState(false);
   const mainNavScrollRef = useRef<HTMLDivElement>(null);
+  const mainNavButtonRefs = useRef<{ [key: string]: HTMLButtonElement | null }>({});
 
   const updateMainNavScrollButtons = () => {
     if (mainNavScrollRef.current) {
@@ -571,13 +572,57 @@ export default function TopNavbar({
     }
   };
 
-  const handleScrollMainNav = (direction: "left" | "right") => {
-    if (!mainNavScrollRef.current) return;
-    const scrollAmount = 160;
-    mainNavScrollRef.current.scrollBy({
-      left: direction === "left" ? -scrollAmount : scrollAmount,
+  // Igual que handleScrollSubMenu de abajo: las flechas no solo desplazan la vista, cambian de
+  // sección directamente (a la anterior/siguiente dentro de menuItems), y de paso scrollean ese
+  // botón a la vista — pedido explícito del usuario tras probar la primera versión (que solo
+  // desplazaba, sin seleccionar nada).
+  const scrollToMainNavButton = (buttonEl: HTMLElement | null) => {
+    if (!buttonEl || !mainNavScrollRef.current) return;
+    const container = mainNavScrollRef.current;
+    const buttonLeft = buttonEl.offsetLeft;
+    const buttonWidth = buttonEl.offsetWidth;
+    const containerWidth = container.clientWidth;
+    const maxScroll = container.scrollWidth - containerWidth;
+
+    const currentScroll = container.scrollLeft;
+    const paddingRight = 8;
+    const paddingLeft = 8;
+
+    let targetScrollLeft = currentScroll;
+    if (buttonLeft + buttonWidth + paddingRight > currentScroll + containerWidth) {
+      targetScrollLeft = buttonLeft + buttonWidth - containerWidth + paddingRight;
+    } else if (buttonLeft - paddingLeft < currentScroll) {
+      targetScrollLeft = buttonLeft - paddingLeft;
+    }
+
+    container.scrollTo({
+      left: Math.max(0, Math.min(maxScroll, targetScrollLeft)),
       behavior: "smooth",
     });
+  };
+
+  const handleScrollMainNav = (direction: "left" | "right") => {
+    if (!menuItems || menuItems.length === 0) return;
+    const currentIndex = menuItems.findIndex((item) => item.id === currentTab);
+    const targetItem =
+      direction === "left"
+        ? currentIndex > 0
+          ? menuItems[currentIndex - 1]
+          : null
+        : currentIndex < menuItems.length - 1
+        ? menuItems[currentIndex + 1]
+        : null;
+    if (!targetItem) return;
+
+    // setCurrentTab (handleTabChange en App.tsx) ya reproduce el sonido de navegación solo —
+    // llamarlo de nuevo acá duplicaría el sonido en cada click de flecha.
+    setCurrentTab(targetItem.id);
+    setShowNotifications(false);
+    setShowChat(false);
+    setMobileMenuOpen(false);
+    setQuickAddMenuOpen(false);
+    if (isSettingsOpen && onOpenSettings) onOpenSettings();
+    scrollToMainNavButton(mainNavButtonRefs.current[targetItem.id]);
   };
 
   const scrollToSubMenuButton = (buttonEl: HTMLElement | null) => {
@@ -693,6 +738,18 @@ export default function TopNavbar({
     };
   }, [menuItems.length]);
 
+  // Mantiene la pestaña activa siempre a la vista del scroll del nav, sin importar por dónde se
+  // haya cambiado de sección (flechas, click directo, o un link de "ver en sección" desde Inicio).
+  useEffect(() => {
+    if (currentTab && mainNavButtonRefs.current[currentTab]) {
+      const timer = setTimeout(() => {
+        scrollToMainNavButton(mainNavButtonRefs.current[currentTab]);
+        updateMainNavScrollButtons();
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+  }, [currentTab]);
+
   return (
     <header
       ref={notificationsRef}
@@ -745,7 +802,7 @@ export default function TopNavbar({
             <button
               type="button"
               onClick={() => handleScrollMainNav("left")}
-              className="hidden md:flex p-1.5 rounded-full bg-white/90 dark:bg-zinc-900/95 border border-zinc-200/60 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:text-primary dark:hover:text-white transition-all cursor-pointer items-center justify-center shrink-0 z-20"
+              className={`hidden md:flex p-1.5 rounded-full bg-white/90 dark:bg-zinc-900/95 border border-zinc-200/60 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:text-primary dark:hover:text-white transition-all cursor-pointer items-center justify-center shrink-0 z-20 ${menuItems.findIndex((item) => item.id === currentTab) === 0 ? "opacity-30 pointer-events-none" : ""}`}
               title="Desplazar a la izquierda"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -780,6 +837,9 @@ export default function TopNavbar({
               return (
                 <button
                   key={item.id}
+                  ref={(el) => {
+                    mainNavButtonRefs.current[item.id] = el;
+                  }}
                   onClick={() => {
                     setCurrentTab(item.id);
                     setShowNotifications(false);
@@ -850,7 +910,7 @@ export default function TopNavbar({
             <button
               type="button"
               onClick={() => handleScrollMainNav("right")}
-              className="hidden md:flex p-1.5 rounded-full bg-white/90 dark:bg-zinc-900/95 border border-zinc-200/60 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:text-primary dark:hover:text-white transition-all cursor-pointer items-center justify-center shrink-0 z-20"
+              className={`hidden md:flex p-1.5 rounded-full bg-white/90 dark:bg-zinc-900/95 border border-zinc-200/60 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:text-primary dark:hover:text-white transition-all cursor-pointer items-center justify-center shrink-0 z-20 ${menuItems.findIndex((item) => item.id === currentTab) === menuItems.length - 1 ? "opacity-30 pointer-events-none" : ""}`}
               title="Desplazar a la derecha"
             >
               <ChevronRight className="w-4 h-4" />
