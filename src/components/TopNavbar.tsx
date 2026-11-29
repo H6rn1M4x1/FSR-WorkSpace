@@ -821,7 +821,7 @@ export default function TopNavbar({
           <nav
             ref={mainNavScrollRef}
             onScroll={updateMainNavScrollButtons}
-            className="flex items-center gap-1 bg-zinc-500/5 dark:bg-white/5 p-1 rounded-full border border-zinc-200/40 dark:border-white/5 relative flex-1 min-w-0 overflow-x-auto no-scrollbar"
+            className="flex items-center gap-1 bg-zinc-500/5 dark:bg-white/5 p-1 rounded-full border border-zinc-200/40 dark:border-white/5 relative flex-1 min-w-0 overflow-x-auto no-scrollbar md:flex-initial md:min-w-0"
           >
             {menuItems.map((item) => {
               const Icon = item.icon;
