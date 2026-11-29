@@ -215,25 +215,48 @@ function createDockWindow() {
 // Bloq Mayús/Bloq Num (punto 3 pedido, round 12, bloque 1 de Dynamic Island) se agregan ACÁ, no en
 // un sondeo aparte: es el mismo GetKeyState de user32.dll que ya se carga para la ventana en
 // primer plano, así que no hace falta spawnear un segundo powershell.exe por esto.
+// Punto 3 pedido (round 16): GetForegroundWindow() sola no alcanza en multi-monitor — devuelve la
+// ventana con el foco GLOBAL del sistema, que puede estar en OTRO monitor mientras el del dock
+// tiene una ventana maximizada tapándolo igual (el usuario la vio quedarse visible encima de todo
+// mientras trabajaba en otra pantalla). Hace falta primero determinar qué ventana "real" está más
+// arriba EN CADA monitor, no solo cuál tiene el foco — para eso se recorre el z-order completo de
+// arriba hacia abajo (GetTopWindow + GetWindow/GW_HWNDNEXT) en vez de preguntar solo por la que
+// tiene el foco, juntando el rect de cada ventana visible/no minimizada/con título que se
+// encuentra. Node (abajo, en startForegroundWindowWatcher) recién ahí elige, de esa lista en
+// orden de z-order, la primera cuyo centro cae dentro del monitor del dock — esa es "la ventana de
+// más arriba en ESE monitor en particular", sin importar cuál tenga el foco global — y chequea si
+// ESA cubre el monitor entero.
 const FOREGROUND_PROBE_SCRIPT = `
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 public class FsrForegroundProbe {
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetTopWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern short GetKeyState(int nVirtKey);
   public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 }
 "@
-$h = [FsrForegroundProbe]::GetForegroundWindow()
-$r = New-Object FsrForegroundProbe+RECT
-[FsrForegroundProbe]::GetWindowRect($h, [ref]$r) | Out-Null
-$min = [FsrForegroundProbe]::IsIconic($h)
+$GW_HWNDNEXT = 2
+$windows = New-Object System.Collections.ArrayList
+$h = [FsrForegroundProbe]::GetTopWindow([IntPtr]::Zero)
+$count = 0
+while ($h -ne [IntPtr]::Zero -and $count -lt 25) {
+  if ([FsrForegroundProbe]::IsWindowVisible($h) -and -not [FsrForegroundProbe]::IsIconic($h) -and [FsrForegroundProbe]::GetWindowTextLength($h) -gt 0) {
+    $r = New-Object FsrForegroundProbe+RECT
+    [FsrForegroundProbe]::GetWindowRect($h, [ref]$r) | Out-Null
+    [void]$windows.Add(@{ left = $r.Left; top = $r.Top; right = $r.Right; bottom = $r.Bottom })
+    $count++
+  }
+  $h = [FsrForegroundProbe]::GetWindow($h, $GW_HWNDNEXT)
+}
 $caps = (([FsrForegroundProbe]::GetKeyState(0x14)) -band 1) -ne 0
 $num = (([FsrForegroundProbe]::GetKeyState(0x90)) -band 1) -ne 0
-Write-Output "$($r.Left),$($r.Top),$($r.Right),$($r.Bottom),$min,$caps,$num"
+@{ windows = $windows; caps = $caps; num = $num } | ConvertTo-Json -Compress -Depth 4
 `.trim();
 
 // "Now Playing" de todo Windows (punto 2 pedido, round 11: Dynamic Island for Windows) — igual
@@ -251,6 +274,13 @@ Write-Output "$($r.Left),$($r.Top),$($r.Right),$($r.Bottom),$min,$caps,$num"
 // (la combinación exacta de PowerShell 5.1 + reflection), no en el resto del mecanismo (que reusa
 // el mismo patrón ya probado del sondeo de pantalla completa).
 const WINRT_MEDIA_AWAIT_HELPERS = `
+# Sin esto, cualquier emoji o caracter fuera de la página de códigos activa del sistema (títulos de
+# YouTube/Spotify los usan seguido) se corrompe a "?" ANTES de salir del proceso de PowerShell — es
+# la consola/stdout de PowerShell la que los reemplaza al codificar su salida, no algo que Node
+# pueda arreglar del otro lado leyendo los bytes (punto 1 pedido, round 16: el reproductor no
+# reconoce los emojis).
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
   $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1'
@@ -375,6 +405,17 @@ let dockManuallyHidden = false;
 let dockRevealedOverFullscreen = false;
 // Para no repetir llamadas idénticas a setOpacity/setIgnoreMouseEvents en cada tick.
 let dockCurrentlyVisible = true;
+
+// Mientras el dock NO está visible (tapado por algo en pantalla completa, o escondido a mano con
+// el atajo de teclado) no hay nada en pantalla que se beneficie de tener medios/batería/portapapeles
+// al segundo — se saltea el spawn de powershell.exe entero ese ciclo en vez de solo ignorar el
+// resultado al volver, para no gastar CPU en segundo plano en actualizar algo que nadie puede ver
+// (punto pedido, round 16: "mejora el rendimiento en segundo plano del dock"). El sondeo de ventana
+// en primer plano (el que decide esto mismo) nunca se saltea — sin él nunca se detectaría que hay
+// que volver a mostrarse.
+function dockIsVisibleForBackgroundProbes() {
+  return dockCurrentlyVisible;
+}
 // Hasta cuándo hay que mostrar el dock a la fuerza por una notificación nueva (punto 2 pedido,
 // round 6), sin importar qué haya en pantalla completa tapándolo ni dónde esté el mouse — ver
 // dock-notify más abajo. 0 = no hay ninguna notificación forzando nada ahora mismo.
@@ -396,6 +437,21 @@ function rectCoversDisplay(winRect, displayBounds) {
     winRect.top <= displayBounds.y + TOLERANCE &&
     winRect.right >= displayBounds.x + displayBounds.width - TOLERANCE &&
     winRect.bottom >= displayBounds.y + displayBounds.height - TOLERANCE
+  );
+}
+
+// Punto 3 pedido (round 16): de la lista de ventanas reales en orden de z-order que manda
+// FOREGROUND_PROBE_SCRIPT, cuál es "la de más arriba" DENTRO de un monitor en particular — su
+// centro (no una esquina, para no confundirse con una ventana que apenas invade el monitor de al
+// lado) cayendo dentro de los bounds de ese monitor.
+function windowCenterInDisplay(winRect, displayBounds) {
+  const cx = (winRect.left + winRect.right) / 2;
+  const cy = (winRect.top + winRect.bottom) / 2;
+  return (
+    cx >= displayBounds.x &&
+    cx < displayBounds.x + displayBounds.width &&
+    cy >= displayBounds.y &&
+    cy < displayBounds.y + displayBounds.height
   );
 }
 
@@ -532,15 +588,17 @@ function startForegroundWindowWatcher() {
       (err, stdout) => {
         if (!err && stdout && dockWindow && !dockWindow.isDestroyed()) {
           try {
-            const [left, top, right, bottom, minStr, capsStr, numStr] = stdout.trim().split(",");
-            const minimized = minStr.trim().toLowerCase() === "true";
+            const parsed = JSON.parse(stdout.trim());
+            const windows = Array.isArray(parsed.windows) ? parsed.windows : parsed.windows ? [parsed.windows] : [];
             const display = getDockDisplay();
-            fullscreenCovered =
-              !minimized &&
-              rectCoversDisplay({ left: Number(left), top: Number(top), right: Number(right), bottom: Number(bottom) }, display.bounds);
+            // La primera de la lista (viene en orden de z-order, de arriba hacia abajo) cuyo
+            // centro cae en el monitor del dock — "ventana real de más arriba" en ESE monitor en
+            // particular, sin importar cuál tenga el foco global del sistema.
+            const topWindowOnDockDisplay = windows.find((w) => windowCenterInDisplay(w, display.bounds));
+            fullscreenCovered = !!topWindowOnDockDisplay && rectCoversDisplay(topWindowOnDockDisplay, display.bounds);
 
-            const capsLockOn = (capsStr || "").trim().toLowerCase() === "true";
-            const numLockOn = (numStr || "").trim().toLowerCase() === "true";
+            const capsLockOn = !!parsed.caps;
+            const numLockOn = !!parsed.num;
             const keyLockKey = `${capsLockOn}|${numLockOn}`;
             if (keyLockKey !== lastKeyLockKey) {
               lastKeyLockKey = keyLockKey;
@@ -578,7 +636,13 @@ function probeMediaOnce(cb) {
   execFile(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", MEDIA_PROBE_SCRIPT],
-    { windowsHide: true, timeout: 3000 },
+    // maxBuffer explícito (el default de Node es apenas 1MB): una portada de hasta 2MB crudos pasa
+    // a pesar ~2.7MB en base64, así que sin esto cualquier sesión con una portada de tamaño normal
+    // superaba el límite, el callback recibía un error silencioso ("maxBuffer exceeded") y el dock
+    // se quedaba sin actualizar nada — título incluido, no solo la portada (punto 2 pedido, round
+    // 16: seguía sin aparecer la portada incluso después de los arreglos de WinRT de rondas
+    // anteriores, porque el problema estaba acá, del lado de Node, no en la lectura de WinRT).
+    { windowsHide: true, timeout: 3000, maxBuffer: 10 * 1024 * 1024 },
     (err, stdout) => {
       if (!err && stdout && dockWindow && !dockWindow.isDestroyed()) {
         try {
@@ -603,7 +667,13 @@ function probeMediaOnce(cb) {
 // setInterval a secas) para no amontonar procesos de powershell.exe si una corrida tarda de más.
 function startMediaWatcher() {
   if (process.platform !== "win32") return;
-  const poll = () => probeMediaOnce(() => { mediaProbeTimer = setTimeout(poll, 2000); });
+  const poll = () => {
+    if (!dockIsVisibleForBackgroundProbes()) {
+      mediaProbeTimer = setTimeout(poll, 2000);
+      return;
+    }
+    probeMediaOnce(() => { mediaProbeTimer = setTimeout(poll, 2000); });
+  };
   poll();
 }
 
@@ -652,6 +722,10 @@ let lastBatteryStateKey = null;
 function startBatteryWatcher() {
   if (process.platform !== "win32") return;
   const poll = () => {
+    if (!dockIsVisibleForBackgroundProbes()) {
+      batteryProbeTimer = setTimeout(poll, 20000);
+      return;
+    }
     execFile(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", BATTERY_PROBE_SCRIPT],
@@ -858,7 +932,13 @@ function probeSystemOnce(cb) {
 
 function startSystemWatcher() {
   if (process.platform !== "win32") return;
-  const poll = () => probeSystemOnce(() => { systemProbeTimer = setTimeout(poll, 3000); });
+  const poll = () => {
+    if (!dockIsVisibleForBackgroundProbes()) {
+      systemProbeTimer = setTimeout(poll, 3000);
+      return;
+    }
+    probeSystemOnce(() => { systemProbeTimer = setTimeout(poll, 3000); });
+  };
   poll();
 }
 
