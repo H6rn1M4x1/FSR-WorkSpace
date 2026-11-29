@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useToast } from "../context/ToastContext";
 import { useLockBodyScroll } from "../hooks/useLockBodyScroll";
+import { useIsMobile } from "../hooks/useIsMobile";
 import { NbaLogo } from "./icons/NbaLogo";
 import { DetailModal, DetailBlock, DetailBlockGrid } from "./DetailModal";
 import { PillFilterBar } from "./PillFilterBar";
@@ -475,6 +476,7 @@ function SportDayPanel({
  */
 export function EventsView({ userId, darkMode = false, turnosCompromisos, setTurnosCompromisos, favoriteTeamName, userCountry }: EventsViewProps) {
   const { showToast } = useToast();
+  const isMobile = useIsMobile();
 
   // Campanita en cada tarjeta de "Qué hacer en San Juan": agenda/desagenda el evento como
   // Turno-Compromiso categoría "Ocio" — con eso ya aparece solo en Inicio, Agenda Central
@@ -1669,6 +1671,9 @@ export function EventsView({ userId, darkMode = false, turnosCompromisos, setTur
         onClose={() => setExpandedSjEvent(null)}
         title={expandedSjEvent?.title}
         icon={MapPin}
+        // Solo mobile: ahí ya se puede cerrar deslizando hacia abajo o tocando afuera, así que la
+        // "X" sobra — en desktop (diálogo centrado, sin gesto de arrastre) se mantiene.
+        hideCloseButton={isMobile}
       >
         {expandedSjEvent && (
           <>
