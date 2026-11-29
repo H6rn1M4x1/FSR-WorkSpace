@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ShieldCheck, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
+import { netlifyFn } from "../lib/apiBase";
 
 interface CaptchaProps {
   onVerify: (isValid: boolean) => void;
@@ -26,113 +27,129 @@ declare global {
 
 const SITE_KEY = "0x4AAAAAAEDEtN-bEdb8eioL";
 
+// Valida el token contra la API siteverify de Cloudflare del lado del servidor (función de
+// Netlify, con la secret key — nunca expuesta acá) antes de confiar en la verificación. Sin
+// esto, alcanzaba con llamar a onVerify(true) a mano desde las devtools, sin haber resuelto nada
+// real, para saltearse el captcha por completo.
+async function verifyTokenServerSide(token: string): Promise<boolean> {
+  try {
+    const res = await fetch(netlifyFn("/.netlify/functions/verify-turnstile"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return !!data.success;
+  } catch {
+    return false;
+  }
+}
+
 export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [widgetId, setWidgetId] = useState<string | null>(null);
-  const [verified, setVerified] = useState(false);
-  const [fallbackMode, setFallbackMode] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  const renderTurnstile = () => {
+    if (!containerRef.current || !window.turnstile) {
+      setLoadFailed(true);
+      return;
+    }
+    try {
+      setLoadFailed(false);
+      containerRef.current.innerHTML = "";
+      const id = window.turnstile.render(containerRef.current, {
+        sitekey: SITE_KEY,
+        theme: darkMode ? "dark" : "light",
+        callback: async (token: string) => {
+          if (!token) return;
+          setVerifying(true);
+          const ok = await verifyTokenServerSide(token);
+          setVerifying(false);
+          onVerify(ok);
+          // Un token que no pasó siteverify (vencido, reusado, o un valor inventado a mano) no
+          // sirve para un segundo intento — hay que resolver el widget de nuevo.
+          if (!ok) window.turnstile?.reset(id);
+        },
+        "expired-callback": () => onVerify(false),
+        "error-callback": () => setLoadFailed(true),
+      });
+    } catch {
+      setLoadFailed(true);
+    }
+  };
 
   useEffect(() => {
     let isMounted = true;
-    let timer: any;
+    let pollInterval: ReturnType<typeof setInterval> | undefined;
+    let giveUpTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const renderTurnstile = () => {
-      if (!isMounted) return;
-      if (window.turnstile && containerRef.current) {
-        try {
-          // Clear any previous child
-          containerRef.current.innerHTML = "";
-          const id = window.turnstile.render(containerRef.current, {
-            sitekey: SITE_KEY,
-            theme: darkMode ? "dark" : "light",
-            callback: (token: string) => {
-              if (token) {
-                setVerified(true);
-                onVerify(true);
-              }
-            },
-            "expired-callback": () => {
-              setVerified(false);
-              onVerify(false);
-            },
-            "error-callback": () => {
-              // Switch to fallback if turnstile fails
-              setFallbackMode(true);
-            },
-          });
-          setWidgetId(id);
-        } catch (err) {
-          setFallbackMode(true);
-        }
-      } else {
-        // If turnstile script hasn't loaded after 3 seconds, offer fallback
-        timer = setTimeout(() => {
-          if (!widgetId && isMounted) {
-            setFallbackMode(true);
-          }
-        }, 3000);
-      }
+    const tryNow = (): boolean => {
+      if (!isMounted || !window.turnstile || !containerRef.current) return false;
+      renderTurnstile();
+      return true;
     };
 
-    renderTurnstile();
+    if (!tryNow()) {
+      // El script (cargado en index.html) puede tardar en llegar — se reintenta cada 300ms en
+      // vez de chequear una sola vez, para no depender de que justo esté listo en el primer
+      // render. Si a los 8s sigue sin aparecer, recién ahí se asume que falló.
+      pollInterval = setInterval(() => {
+        if (tryNow() && pollInterval) clearInterval(pollInterval);
+      }, 300);
+      giveUpTimer = setTimeout(() => {
+        if (pollInterval) clearInterval(pollInterval);
+        if (isMounted && !window.turnstile) setLoadFailed(true);
+      }, 8000);
+    }
 
     return () => {
       isMounted = false;
-      if (timer) clearTimeout(timer);
+      if (pollInterval) clearInterval(pollInterval);
+      if (giveUpTimer) clearTimeout(giveUpTimer);
     };
-  }, [darkMode, onVerify]);
-
-  const handleFallbackVerify = () => {
-    setVerified(true);
-    onVerify(true);
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [darkMode]);
 
   return (
     <div className="w-full flex flex-col items-center justify-center">
-      {!fallbackMode ? (
-        <div className="w-full min-h-[65px] flex items-center justify-center">
-          <div ref={containerRef} className="w-full flex justify-center" />
+      {!loadFailed ? (
+        <div className="w-full flex flex-col items-center gap-1.5">
+          <div className="w-full min-h-[65px] flex items-center justify-center">
+            <div ref={containerRef} className="w-full flex justify-center" />
+          </div>
+          {verifying && (
+            <div className="flex items-center gap-1.5 text-[10px] text-slate-400 dark:text-zinc-500">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              Verificando...
+            </div>
+          )}
         </div>
       ) : (
         <div
-          className={`w-full p-3.5 rounded-2xl border transition-all flex items-center justify-between shadow-xs select-none ${
+          className={`w-full p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 shadow-xs select-none ${
             darkMode
               ? "bg-[#18181b]/90 border-zinc-800 text-zinc-100"
               : "bg-white border-slate-200 text-slate-800"
           }`}
         >
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={handleFallbackVerify}
-              disabled={verified}
-              className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center transition-all cursor-pointer ${
-                verified
-                  ? "bg-emerald-500 border-emerald-500 text-white shadow-sm"
-                  : darkMode
-                  ? "border-zinc-700 hover:border-orange-500 bg-zinc-900"
-                  : "border-slate-300 hover:border-orange-500 bg-slate-50"
-              }`}
-              aria-label="Verificar que eres humano"
-            >
-              {verified ? (
-                <ShieldCheck className="w-4 h-4 text-white" />
-              ) : (
-                <div className="w-2.5 h-2.5 rounded-sm bg-transparent group-hover:bg-orange-500 transition-colors" />
-              )}
-            </button>
-            <div>
-              <span className="block text-xs font-bold">
-                {verified ? "Verificación completada" : "Verifica que eres humano"}
-              </span>
-              <span className="block text-[10px] text-slate-400 dark:text-zinc-500 font-medium">
-                Cloudflare Turnstile • Modo Seguro
-              </span>
-            </div>
+          <div>
+            <span className="block text-xs font-bold">No se pudo cargar la verificación</span>
+            <span className="block text-[10px] text-slate-400 dark:text-zinc-500 font-medium">
+              Revisá tu conexión e intentá de nuevo
+            </span>
           </div>
-          <div className="flex items-center gap-1.5 pl-3 border-l border-slate-200 dark:border-zinc-800">
-            <span className="text-[11px] font-extrabold text-orange-500">Turnstile</span>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setLoadFailed(false);
+              renderTurnstile();
+            }}
+            className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-primary text-white hover:bg-primary/90 transition-all cursor-pointer shrink-0"
+          >
+            Reintentar
+          </button>
         </div>
       )}
     </div>
