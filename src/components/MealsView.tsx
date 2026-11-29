@@ -531,6 +531,12 @@ export default function MealsView({
       setLocalActiveSubTab(propActiveSubTab as any);
       if (propActiveSubTab === "mercaderia" || propActiveSubTab === "alimentos" || propActiveSubTab === "platos") {
         setCreacionComidasActiveTab(propActiveSubTab);
+      } else if (propActiveSubTab === "creacion_comidas") {
+        // Se llega acá al tocar directamente el pill "Creación de Comidas" del submenú (no un
+        // atajo plano como "mercaderia"/"alimentos"/"platos" de arriba) — antes no reseteaba
+        // nada acá, así que si la última visita había quedado en "Alimentos"/"Platos", volvía a
+        // abrir ahí en vez de en "Mercadería" (la posición de la izquierda del todo).
+        setCreacionComidasActiveTab("mercaderia");
       }
     }
   }, [propActiveSubTab]);

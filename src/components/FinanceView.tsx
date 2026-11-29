@@ -914,6 +914,14 @@ export default function FinanceView({
       setCotizacionesSubTab("cripto");
     } else if (rawActiveTab === "cotizaciones") {
       setCotizacionesSubTab("acciones");
+    } else if (rawActiveTab === "pagos_mensuales") {
+      // Se llega acá al tocar directamente el pill "Pagos Mensuales" del submenú (no un atajo
+      // plano como "todos_pagos"/"gastos_varios" de arriba) — antes no reseteaba nada acá, así
+      // que si la última visita había quedado en "Gastos Varios", volvía a abrir ahí en vez de
+      // en "Todos los Pagos" (la posición de la izquierda del todo).
+      setPagosSubTab("todos_pagos");
+    } else if (rawActiveTab === "inversiones") {
+      setInversionesActiveTable("Tradicional");
     }
   }, [rawActiveTab]);
 
