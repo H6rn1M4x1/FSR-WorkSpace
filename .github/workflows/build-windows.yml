@@ -17,7 +17,11 @@ jobs:
         with:
           node-version: 22
 
-      - run: npm ci
+      # npm ci falla acá con "Cannot find module @rollup/rollup-win32-x64-msvc" — un bug
+      # conocido de npm con optionalDependencies cuando el lockfile se generó en otro SO
+      # (este se generó en Linux). npm install sí resuelve el binario nativo correcto para
+      # cada plataforma. Ver https://github.com/npm/cli/issues/4828.
+      - run: npm install
 
       - run: npm run electron:build:win
 
