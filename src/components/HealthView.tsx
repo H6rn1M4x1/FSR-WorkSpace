@@ -1347,6 +1347,17 @@ export default function HealthView({
         setDeporteAlimActiveTab("rutina");
       } else if (rawActiveSubTab === "alimentacion") {
         setDeporteAlimActiveTab("alimentacion");
+      } else if (rawActiveSubTab === "control_clinico") {
+        // Se llega acá al tocar directamente el pill "Control Clínico" del submenú (no un atajo
+        // plano como "doctores"/"medicamentos" de arriba) — antes no reseteaba nada acá, así que
+        // si la última visita a esta sección había quedado en "Medicamentos"/"Stock", volvía a
+        // abrir ahí en vez de en "Doctores" (la posición de la izquierda del todo).
+        setClinicoActiveTab("doctores");
+        setMedsActiveTab("historial");
+      } else if (rawActiveSubTab === "deporte_alimentacion") {
+        // Mismo caso que "control_clinico" de arriba, para el pill "Deporte y Alimentación".
+        setDeporteAlimActiveTab("rutina");
+        setGymActiveTab("historial");
       }
       lastSubTabRef.current = rawActiveSubTab;
     }
