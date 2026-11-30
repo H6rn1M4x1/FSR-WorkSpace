@@ -60,8 +60,16 @@ const isElectron =
 
 export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const resolveTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [verifying, setVerifying] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+
+  const clearResolveTimeout = () => {
+    if (resolveTimeoutRef.current) {
+      clearTimeout(resolveTimeoutRef.current);
+      resolveTimeoutRef.current = undefined;
+    }
+  };
 
   const renderTurnstile = () => {
     if (!containerRef.current || !window.turnstile) {
@@ -70,12 +78,14 @@ export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
     }
     try {
       setLoadFailed(false);
+      clearResolveTimeout();
       containerRef.current.innerHTML = "";
       const id = window.turnstile.render(containerRef.current, {
         sitekey: SITE_KEY,
         theme: darkMode ? "dark" : "light",
         callback: async (token: string) => {
           if (!token) return;
+          clearResolveTimeout();
           setVerifying(true);
           const ok = await verifyTokenServerSide(token);
           setVerifying(false);
@@ -84,9 +94,20 @@ export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
           // sirve para un segundo intento — hay que resolver el widget de nuevo.
           if (!ok) window.turnstile?.reset(id);
         },
-        "expired-callback": () => onVerify(false),
-        "error-callback": () => setLoadFailed(true),
+        "expired-callback": () => {
+          clearResolveTimeout();
+          onVerify(false);
+        },
+        "error-callback": () => {
+          clearResolveTimeout();
+          setLoadFailed(true);
+        },
       });
+      // El widget puede quedar mostrando su "Verifying..." interno para siempre sin llamar a
+      // ningún callback (visto en Android, probablemente con redes móviles lentas/inestables) —
+      // sin este límite, el botón de Google queda deshabilitado para siempre sin ninguna forma
+      // de recuperarse.
+      resolveTimeoutRef.current = setTimeout(() => setLoadFailed(true), 20000);
     } catch {
       setLoadFailed(true);
     }
@@ -125,6 +146,7 @@ export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
       isMounted = false;
       if (pollInterval) clearInterval(pollInterval);
       if (giveUpTimer) clearTimeout(giveUpTimer);
+      clearResolveTimeout();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [darkMode]);
@@ -160,7 +182,7 @@ export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
           }`}
         >
           <div>
-            <span className="block text-xs font-bold">No se pudo cargar la verificación</span>
+            <span className="block text-xs font-bold">No se pudo completar la verificación</span>
             <span className="block text-[10px] text-slate-400 dark:text-zinc-500 font-medium">
               Revisá tu conexión e intentá de nuevo
             </span>
