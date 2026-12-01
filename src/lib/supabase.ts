@@ -197,14 +197,16 @@ export const getAccessTokenSync = (): string | null => {
 // has an active Google session it comes back with a fresh token without showing any
 // consent screen — no need to manually log out and back in.
 export const silentGoogleReauth = async (): Promise<void> => {
-  // En nativo esto SOLO lo dispara el camino reactivo (un 401 real de Drive detectado mientras
-  // el usuario está mirando esa pantalla — ver triggerSilentReauth en workspace.ts/
-  // DriveFolderVisualizer.tsx/AppointmentsView.tsx), nunca el refresco proactivo en segundo
-  // plano de ensureBackgroundTokenRefresh (ese sigue siendo solo para web). Por eso el
-  // navegador in-app que se abre acá es aceptable: el usuario ya está esperando a que cargue
-  // algo que necesita este token, así que un flash breve (con prompt=none, Google ni muestra
-  // la pantalla de consentimiento si la sesión sigue activa) es mejor que fallar y mandarlo a
-  // reconectar a mano desde Ajustes.
+  // Esto lo dispara tanto el camino reactivo (un 401 real de Drive detectado mientras el
+  // usuario está mirando esa pantalla — ver triggerSilentReauth en workspace.ts/
+  // DriveFolderVisualizer.tsx/AppointmentsView.tsx) como el chequeo periódico de
+  // ensureBackgroundTokenRefresh, que en nativo también corre con la app visible (no solo
+  // oculta, como en la web). En ambos casos el navegador in-app que se abre acá es breve (con
+  // prompt=none, Google ni muestra la pantalla de consentimiento si la sesión sigue activa) y
+  // mejor que fallar y mandar a reconectar a mano desde Ajustes — pero por eso mismo
+  // ensureBackgroundTokenRefresh evita a propósito disparar esto en el instante exacto en que
+  // el usuario reabre la app (ver el comentario junto a su listener de "visibilitychange"): ni
+  // el camino reactivo ni el chequeo periódico corren justo ahí.
   if (Capacitor.isNativePlatform()) {
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: "google",
@@ -353,7 +355,19 @@ const ensureBackgroundTokenRefresh = () => {
     }
   };
 
-  document.addEventListener("visibilitychange", maybeRefresh);
+  // En nativo, "visibilitychange" dispara apenas el usuario vuelve a abrir la app — si el token
+  // ya estaba vencido, eso significa abrir el navegador in-app (Browser.open, ver
+  // silentGoogleReauth) en el instante exacto en que la app recién aparece en pantalla: un
+  // flash de una pantalla de Google/Supabase sin ninguna explicación, reportado por el usuario
+  // como molesto. El chequeo periódico de abajo (cada 5 min) ya corre igual con la app visible
+  // en nativo (ver el comentario de arriba) y suele adelantarse a esto; si igual llega a
+  // vencerse mientras la app estuvo en segundo plano, se refresca en el próximo tick en vez de
+  // justo al reabrir, bastante antes de que el token realmente se necesite para algo. En la web
+  // sí hace falta reaccionar a este evento (es la única señal de "la pestaña se ocultó").
+  document.addEventListener("visibilitychange", () => {
+    if (Capacitor.isNativePlatform()) return;
+    maybeRefresh();
+  });
   setInterval(maybeRefresh, 5 * 60 * 1000);
 };
 
