@@ -273,6 +273,26 @@ export interface WorkspaceSyncConfig {
   lastSynced?: string;
 }
 
+// Resumen de un mensaje de Gmail para la vista de lista (src/components/GmailView.tsx) — se arma
+// con format=metadata, mucho más liviano que traer el cuerpo completo de cada mensaje de la lista.
+export interface GmailMessageSummary {
+  id: string;
+  threadId: string;
+  from: string;
+  fromEmail: string;
+  subject: string;
+  date: string;
+  snippet: string;
+  isUnread: boolean;
+}
+
+// Mensaje completo (format=full), para cuando el usuario abre uno puntual a leer.
+export interface GmailMessageFull extends GmailMessageSummary {
+  to: string;
+  bodyHtml?: string;
+  bodyText?: string;
+}
+
 export interface AppNotification {
   id: string;
   title: string;

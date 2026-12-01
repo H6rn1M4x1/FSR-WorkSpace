@@ -55,6 +55,7 @@ import {
   MessageCircle,
   LayoutGrid,
   Plus,
+  Mail,
 } from "lucide-react";
 import {
   AppNotification,
@@ -186,6 +187,7 @@ export const SUBMENUS_BY_TAB: Record<string, SubMenuItem[]> = {
   notes: [
     { id: "quick", label: "Notas Rápidas", icon: StickyNote },
     { id: "events", label: "Eventos", icon: MapPin },
+    { id: "gmail", label: "Gmail", icon: Mail },
     { id: "vault", label: "Caja Fuerte", icon: KeyRound },
   ],
 };
