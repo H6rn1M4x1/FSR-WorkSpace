@@ -388,12 +388,17 @@ export async function syncMonthlyMatches(
 ): Promise<{ addedCount: number; matches: TurnoCompromiso[] }> {
   const team = favoriteTeamName || "Boca Juniors";
   const now = new Date();
-  const currentMonthKey = `${now.getFullYear()}-${now.getMonth() + 1}_${team}`;
-  // "v2": la versión anterior de este sync a veces inventaba partidos falsos cuando la API
-  // fallaba y los guardaba marcando el mes como ya sincronizado — cambiar de key fuerza una
-  // resincronización real (y el reemplazo completo de abajo) la primera vez que corre este
-  // fix, en vez de confiar en la marca vieja y dejar los datos inventados como están.
-  const lastSyncKey = `monthly_match_sync_v2_${team}`;
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  // "v3": la key de sincronización pasa de ser por MES a ser por DÍA. Un fixture real se va
+  // completando con el tiempo (sorteos de copa, fechas que se confirman o reprograman después
+  // de arrancado el mes) — con la key mensual anterior, una vez agendados 3+ partidos ya no se
+  // volvía a consultar la API hasta el mes siguiente, así que un partido nuevo que aparecía a
+  // mitad de mes (visible igual en el widget "Próximo partido" de Inicio, que usa un caché más
+  // fresco) nunca se agendaba solo como turno. Cambiar a una key diaria fuerza, de paso, una
+  // resincronización inmediata la primera vez que corre este fix (la key vieja nunca va a
+  // matchear el formato nuevo).
+  const currentSyncKey = `${todayStr}_${team}`;
+  const lastSyncKey = `monthly_match_sync_v3_${team}`;
 
   const lastSync = localStorage.getItem(lastSyncKey);
 
@@ -403,7 +408,7 @@ export async function syncMonthlyMatches(
     t.categoria === "Ocio" && t.id.startsWith(`match-${team.replace(/\s+/g, "_")}`) && t.fecha.startsWith(currentMonthPrefix);
   const existingMonthMatches = currentTurnos.filter(isAutoMatchForThisTeamAndMonth);
 
-  if (!forceRefresh && lastSync === currentMonthKey && existingMonthMatches.length >= 3) {
+  if (!forceRefresh && lastSync === currentSyncKey && existingMonthMatches.length >= 3) {
     return { addedCount: 0, matches: existingMonthMatches };
   }
 
@@ -428,6 +433,6 @@ export async function syncMonthlyMatches(
 
   setTurnos(updatedTurnos);
 
-  localStorage.setItem(lastSyncKey, currentMonthKey);
+  localStorage.setItem(lastSyncKey, currentSyncKey);
   return { addedCount: newMatches.length, matches: newMatches };
 }
