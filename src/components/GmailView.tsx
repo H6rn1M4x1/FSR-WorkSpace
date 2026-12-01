@@ -51,16 +51,20 @@ import {
   type GmailContact,
 } from "../lib/gmailService";
 import type {
+  AcademicTask,
   DetailedPayment,
   ExamenItem,
   GmailLabel,
   GmailMessageFull,
   GmailMessageSummary,
+  HorarioItem,
   MateriaInfo,
   MealPlan,
   MedicalRecord,
   TurnoCompromiso,
 } from "../types";
+import { getLocalDateString } from "../utils/date";
+import { PillFilterBar } from "./PillFilterBar";
 import type { AddressEntry } from "./AddressBookModal";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { RichTextEditor } from "./RichTextEditor";
@@ -73,6 +77,8 @@ interface GmailViewProps {
   detailedPayments?: DetailedPayment[];
   materiasInfo?: MateriaInfo[];
   examenes?: ExamenItem[];
+  horarios?: HorarioItem[];
+  tasks?: AcademicTask[];
   medicalRecords?: MedicalRecord[];
   meals?: MealPlan[];
 }
@@ -89,10 +95,13 @@ interface AttachableItem {
   title: string;
   subtitle: string;
   html: string;
-  /** Fecha ISO del ítem, si tiene una sola fecha representativa — se usa para el filtro por mes.
-   * Ausente en ítems sin un "cuándo" claro (notas, comidas, materias): esos quedan siempre visibles,
-   * sin importar el mes elegido. */
+  /** Fecha ISO del ítem, si tiene una sola fecha representativa — se usa para ubicarlo en el día
+   * del calendario que le corresponde. Ausente en ítems sin un "cuándo" concreto (notas, comidas,
+   * materias): esos quedan siempre visibles, sin importar el día elegido. */
   date?: string;
+  /** Para ítems que se repiten cada semana en un día fijo (p. ej. una clase de la facultad) en vez
+   * de tener una fecha puntual — "Lunes", "Martes", etc., igual que HorarioItem.dia. */
+  recurringDay?: string;
   /** Indicador visual de "ya venció"/"ya se pagó o realizó" — mayormente para Finanzas/Turnos/
    * Universidad, que son los que tienen un estado así de concreto. */
   status?: { label: string; tone: "success" | "danger" };
@@ -103,29 +112,48 @@ function isPastDate(dateStr: string): boolean {
   return !isNaN(d.getTime()) && d.getTime() < Date.now();
 }
 
-function monthOf(dateStr: string): string {
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return "";
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function currentMonth(): string {
-  return monthOf(new Date().toISOString());
-}
-
 // Mismo arreglo de nombres que ya usa MonthlyExamScheduler.tsx, acá copiado (no exportado desde
-// allá) para el stepper de mes del picker de "Adjuntar de la app".
+// allá) para el calendario y la fecha "linda" del picker de "Adjuntar de la app".
 const MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+const DIAS_SEMANA_CORTO = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+const NOMBRES_DIA = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
 
-function monthLabel(yyyyMm: string): string {
-  const [y, m] = yyyyMm.split("-").map(Number);
-  return `${MESES[(m || 1) - 1]} ${y}`;
+// Misma forma de armar la grilla de un mes (con huecos iniciales en null para alinear el día 1 con
+// su columna real) que ya usa el Calendario Unificado de Inicio (HomeView.tsx) — es local a ese
+// componente, no exportada, así que se copia acá para el calendario de este picker.
+function getDaysInMonthGrid(date: Date): (number | null)[] {
+  const year = date.getFullYear();
+  const month = date.getMonth();
+  const startDay = new Date(year, month, 1).getDay();
+  const totalDays = new Date(year, month + 1, 0).getDate();
+  const days: (number | null)[] = [];
+  for (let i = 0; i < startDay; i++) days.push(null);
+  for (let i = 1; i <= totalDays; i++) days.push(i);
+  return days;
 }
 
-function shiftMonth(yyyyMm: string, delta: number): string {
-  const [y, m] = yyyyMm.split("-").map(Number);
-  const d = new Date(y, (m || 1) - 1 + delta, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+function dayNameOf(dateStr: string): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (!y || !m || !d) return "";
+  return NOMBRES_DIA[new Date(y, m - 1, d).getDay()] || "";
+}
+
+// Misma forma "Martes 01 de Diciembre de 2026" que ya usa el encabezado de "Día Seleccionado" de
+// Agenda Central Integrada (HomeView.tsx).
+function formatDateFriendlyEs(dateStr: string): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (!y || !m || !d) return dateStr;
+  const dateObj = new Date(y, m - 1, d);
+  return `${NOMBRES_DIA[dateObj.getDay()]} ${String(d).padStart(2, "0")} de ${MESES[m - 1]} de ${y}`;
+}
+
+// Un ítem aparece en un día si cae justo esa fecha, o — para lo que se repite cada semana en un
+// día fijo, como una clase de la facultad — si ese día cae en la semana (sin fecha puntual, los
+// ítems quedan siempre visibles, como las notas o los menúes de comida).
+function itemMatchesDate(item: AttachableItem, dateStr: string, dName: string): boolean {
+  if (item.date) return item.date.slice(0, 10) === dateStr;
+  if (item.recurringDay) return item.recurringDay === dName;
+  return true;
 }
 
 interface AttachCategory {
@@ -635,6 +663,8 @@ export default function GmailView({
   detailedPayments,
   materiasInfo,
   examenes,
+  horarios,
+  tasks,
   medicalRecords,
   meals,
 }: GmailViewProps) {
@@ -646,8 +676,10 @@ export default function GmailView({
   const [addressBookEntries, setAddressBookEntries] = useState<AddressEntry[]>([]);
   const [attachAppPickerOpen, setAttachAppPickerOpen] = useState(false);
   const [attachCategoryId, setAttachCategoryId] = useState<string | null>(null);
-  const [attachSearch, setAttachSearch] = useState("");
-  const [attachMonth, setAttachMonth] = useState("");
+  // Mismo par de estados independientes que usa el Calendario Unificado de Inicio: el mes que se
+  // está mirando (navegable con las flechas) no tiene por qué ser el mes del día elegido.
+  const [attachCalendarMonth, setAttachCalendarMonth] = useState(() => new Date());
+  const [attachSelectedDate, setAttachSelectedDate] = useState<string | null>(null);
 
   const [activeFolder, setActiveFolder] = useState<FolderEntry>(SYSTEM_FOLDERS[0]);
   const [searchDraft, setSearchDraft] = useState("");
@@ -741,19 +773,21 @@ export default function GmailView({
         })),
       });
     }
-    if (materiasInfo?.length || examenes?.length) {
+    if (examenes?.length || horarios?.length || tasks?.length) {
+      // Universidad acá SOLO muestra lo que tiene un "cuándo" concreto (clases, exámenes,
+      // trabajos) — a pedido explícito, no el listado completo de materias/plan de estudio (eso
+      // vive en MateriaInfo, que se deja afuera de este picker). materiasInfo igual se usa como
+      // referencia, para resolver el nombre de la materia de cada trabajo (AcademicTask.subjectId).
+      const materiaById = new Map((materiasInfo || []).map((m) => [m.id, m.materia]));
       const items: AttachableItem[] = [
-        ...(materiasInfo || []).map((m) => ({
-          id: `materia-${m.id}`,
-          title: m.materia,
-          subtitle: `${m.estado} · ${m.anoCursado} ${m.cuatrimestre}`,
-          html: buildInfoCard(m.materia, [m.estado, `${m.anoCursado} - ${m.cuatrimestre}`]),
-          status:
-            m.estado === "Aprobado"
-              ? { label: "Aprobado", tone: "success" as const }
-              : m.fechaVencimiento && isPastDate(m.fechaVencimiento)
-                ? { label: "Vencido", tone: "danger" as const }
-                : undefined,
+        // "Días que tengo que cursar" (clases semanales fijas) — mismo HorarioItem que arma el
+        // Calendario Académico, acá como ítem recurrente por día de semana (ver recurringDay).
+        ...(horarios || []).map((h) => ({
+          id: `horario-${h.id}`,
+          title: h.materia,
+          subtitle: `Clase · ${h.dia} ${h.horaInicio}-${h.horaFin}${h.aulas ? ` · Aula ${h.aulas}` : ""}`,
+          html: buildInfoCard(`${h.materia} — Clase`, [h.dia, `${h.horaInicio} - ${h.horaFin}`, h.aulas ? `Aula ${h.aulas}` : "", h.profesores || ""]),
+          recurringDay: h.dia,
         })),
         ...(examenes || []).map((e) => ({
           id: `examen-${e.id}`,
@@ -762,6 +796,20 @@ export default function GmailView({
           html: buildInfoCard(`${e.materia} — ${e.estado}`, [formatFullDate(e.fecha), e.hora || "", `Aula ${e.aula}`]),
           date: e.fecha,
           status: isPastDate(e.fecha) ? { label: "Realizado", tone: "success" as const } : undefined,
+        })),
+        // Trabajos prácticos/tareas con fecha de entrega — mismo AcademicTask del Calendario
+        // Académico (distinto de ExamenItem: ahí solo se cargan parciales/finales).
+        ...(tasks || []).map((t) => ({
+          id: `trabajo-${t.id}`,
+          title: t.title,
+          subtitle: `${t.type || "Trabajo"}${materiaById.get(t.subjectId) ? ` · ${materiaById.get(t.subjectId)}` : ""} · Entrega ${formatFullDate(t.dueDate)}`,
+          html: buildInfoCard(`${t.title} (${t.type || "Trabajo"})`, [materiaById.get(t.subjectId) || "", `Entrega: ${formatFullDate(t.dueDate)}`]),
+          date: t.dueDate,
+          status: t.completed
+            ? { label: "Entregado", tone: "success" as const }
+            : isPastDate(t.dueDate)
+              ? { label: "Vencido", tone: "danger" as const }
+              : undefined,
         })),
       ];
       categories.push({ id: "universidad", label: "Universidad", icon: GraduationCap, items });
@@ -794,18 +842,30 @@ export default function GmailView({
       });
     }
     return categories;
-  }, [turnosCompromisos, quickNotes, detailedPayments, materiasInfo, examenes, medicalRecords, meals]);
+  }, [turnosCompromisos, quickNotes, detailedPayments, materiasInfo, examenes, horarios, tasks, medicalRecords, meals]);
 
   const activeAttachCategory = attachCategories.find((c) => c.id === attachCategoryId) || attachCategories[0];
-  const filteredAttachItems = useMemo(() => {
+  // Mismo patrón que selectedDateStr en HomeView.tsx: sin selección propia, el día "elegido" es hoy.
+  const effectiveAttachDate = attachSelectedDate || getLocalDateString();
+  const effectiveAttachDayName = dayNameOf(effectiveAttachDate);
+
+  const itemsForSelectedDate = useMemo(() => {
     if (!activeAttachCategory) return [];
-    const q = attachSearch.trim().toLowerCase();
-    return activeAttachCategory.items.filter((it) => {
-      if (attachMonth && it.date && monthOf(it.date) !== attachMonth) return false;
-      if (!q) return true;
-      return it.title.toLowerCase().includes(q) || it.subtitle.toLowerCase().includes(q);
-    });
-  }, [activeAttachCategory, attachSearch, attachMonth]);
+    return activeAttachCategory.items.filter((it) => itemMatchesDate(it, effectiveAttachDate, effectiveAttachDayName));
+  }, [activeAttachCategory, effectiveAttachDate, effectiveAttachDayName]);
+
+  // Para el puntito del calendario: si ALGUNA categoría tiene algo puntual ese día — a diferencia
+  // del filtro de la derecha, acá no cuentan los ítems "siempre visibles" (notas, comidas, materias
+  // sin fecha), porque marcarían todos los días por igual y el punto perdería sentido.
+  const attachDayHasItems = useCallback(
+    (dateStr: string) => {
+      const dName = dayNameOf(dateStr);
+      return attachCategories.some((cat) =>
+        cat.items.some((it) => (it.date && it.date.slice(0, 10) === dateStr) || (it.recurringDay && it.recurringDay === dName))
+      );
+    },
+    [attachCategories]
+  );
 
   // El Libro de Direcciones (AddressBookModal.tsx) es en general de lugares (consultorios,
   // hospitales), no de personas — pero algunas entradas sí tienen un email cargado, y esas sirven
@@ -1343,8 +1403,8 @@ export default function GmailView({
                     type="button"
                     onClick={() => {
                       setAttachCategoryId(attachCategories[0]?.id ?? null);
-                      setAttachSearch("");
-                      setAttachMonth(currentMonth());
+                      setAttachCalendarMonth(new Date());
+                      setAttachSelectedDate(null);
                       setAttachAppPickerOpen(true);
                     }}
                     className="p-2 rounded-lg transition-colors text-slate-700 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-800"
@@ -1378,6 +1438,10 @@ export default function GmailView({
       document.body
     );
 
+  // Picker de "Adjuntar de la app": mismo layout y estilo exactos que Calendario Unificado +
+  // Agenda Central Integrada de Inicio (HomeView.tsx) — calendario a la izquierda, agenda del día
+  // elegido a la derecha — con un único título para el conjunto ("Selector de Fechas e Información
+  // a Compartir" en vez de los dos títulos originales) y las categorías de siempre como filtro.
   const attachAppPickerModal =
     attachAppPickerOpen &&
     createPortal(
@@ -1387,13 +1451,13 @@ export default function GmailView({
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden rounded-3xl border force-solid-bg ${
+          className={`w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden rounded-3xl border force-solid-bg ${
             darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
           }`}
         >
           <div className={`flex items-center justify-between px-5 py-4 border-b shrink-0 ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
             <h3 className="font-extrabold text-sm flex items-center gap-2">
-              <FileText className="w-4 h-4 text-primary" /> Adjuntar de la app
+              <Calendar className="w-4 h-4 text-primary" /> Selector de Fechas e Información a Compartir
             </h3>
             <button
               type="button"
@@ -1403,94 +1467,165 @@ export default function GmailView({
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className={`flex items-center gap-1.5 px-5 py-3 border-b shrink-0 overflow-x-auto no-scrollbar ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
-            {attachCategories.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setAttachCategoryId(c.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-all shrink-0 ${
-                  activeAttachCategory?.id === c.id
-                    ? "bg-primary/10 text-primary"
-                    : "bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700"
-                }`}
-              >
-                <c.icon className="w-3.5 h-3.5" /> {c.label}
-              </button>
-            ))}
-          </div>
-          <div className="px-5 pt-3 shrink-0 space-y-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-8 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500 pointer-events-none" />
-              <input
-                value={attachSearch}
-                onChange={(e) => setAttachSearch(e.target.value)}
-                placeholder={`Buscar en ${activeAttachCategory?.label || ""}...`}
-                className={`${INPUT_CLS(darkMode)} pl-8`}
-              />
-            </div>
-            {!!activeAttachCategory?.items.some((it) => it.date) && (
-              <div className="flex items-center justify-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setAttachMonth((m) => shiftMonth(m || currentMonth(), -1))}
-                  className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-500 dark:text-zinc-400 cursor-pointer transition-colors"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <span className="text-xs font-extrabold min-w-[110px] text-center">
-                  {attachMonth ? monthLabel(attachMonth) : "Todos los meses"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setAttachMonth((m) => shiftMonth(m || currentMonth(), 1))}
-                  className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-500 dark:text-zinc-400 cursor-pointer transition-colors"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-                {attachMonth && (
+
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* IZQUIERDA: calendario — copiado de Calendario Unificado */}
+              <div className="lg:col-span-5">
+                <div className="flex items-center justify-between mb-4">
                   <button
                     type="button"
-                    onClick={() => setAttachMonth("")}
-                    className="ml-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-primary hover:bg-primary/10 cursor-pointer transition-colors shrink-0"
+                    onClick={() => setAttachCalendarMonth((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1))}
+                    className="p-1.5 rounded-xl bg-zinc-500/10 hover:bg-zinc-500/20 text-primary cursor-pointer transition-colors"
+                    title="Mes Anterior"
                   >
-                    Ver todos
+                    <ChevronLeft className="w-4 h-4" />
                   </button>
-                )}
-              </div>
-            )}
-          </div>
-          <div className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
-            {filteredAttachItems.length === 0 ? (
-              <p className="text-center text-sm text-slate-400 dark:text-zinc-500 py-10 px-4">
-                {activeAttachCategory ? "Nada para mostrar acá." : "Todavía no hay nada guardado en ninguna sección."}
-              </p>
-            ) : (
-              filteredAttachItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => insertAttachableItem(item)}
-                  className="w-full flex items-start justify-between gap-2 text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-zinc-800/60 cursor-pointer transition-colors"
-                >
-                  <span className="min-w-0 flex-1">
-                    <p className="text-xs font-bold truncate">{item.title}</p>
-                    <p className="text-[11px] text-slate-400 dark:text-zinc-500 truncate">{item.subtitle}</p>
+                  <span className="text-center font-extrabold text-xs text-slate-800 dark:text-zinc-200 uppercase tracking-widest">
+                    {MESES[attachCalendarMonth.getMonth()]} {attachCalendarMonth.getFullYear()}
                   </span>
-                  {item.status && (
-                    <span
-                      className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        item.status.tone === "success"
-                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                          : "bg-red-500/10 text-red-600 dark:text-red-400"
-                      }`}
+                  <button
+                    type="button"
+                    onClick={() => setAttachCalendarMonth((d) => new Date(d.getFullYear(), d.getMonth() + 1, 1))}
+                    className="p-1.5 rounded-xl bg-zinc-500/10 hover:bg-zinc-500/20 text-primary cursor-pointer transition-colors"
+                    title="Mes Siguiente"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className={`p-4 rounded-3xl ${darkMode ? "bg-zinc-950 shadow-sm" : "bg-white shadow-sm border border-slate-100"}`}>
+                  <div className="grid grid-cols-7 gap-1 text-center font-bold text-[10px] text-zinc-400 dark:text-zinc-500 uppercase tracking-widest mb-2">
+                    {DIAS_SEMANA_CORTO.map((wd) => (
+                      <div key={wd} className="py-1">{wd}</div>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-7 gap-1">
+                    {getDaysInMonthGrid(attachCalendarMonth).map((day, idx) => {
+                      if (day === null) return <div key={`empty-${idx}`} className="p-1" />;
+                      const dateStr = `${attachCalendarMonth.getFullYear()}-${String(attachCalendarMonth.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+                      const isSelected = effectiveAttachDate === dateStr;
+                      const isToday = getLocalDateString() === dateStr;
+                      const hasItems = attachDayHasItems(dateStr);
+                      return (
+                        <button
+                          key={`day-${day}`}
+                          type="button"
+                          onClick={() => setAttachSelectedDate(isSelected ? null : dateStr)}
+                          className={`p-1.5 rounded-full flex flex-col items-center justify-center relative cursor-pointer transition-all h-9 w-full font-bold text-xs ${
+                            isSelected
+                              ? "border-2 border-primary text-primary dark:text-primary bg-primary/10 scale-105 shadow-sm"
+                              : isToday
+                                ? "bg-primary text-white dark:text-blue-950 shadow-md font-bold"
+                                : "hover:bg-primary/10 text-slate-700 dark:text-zinc-300"
+                          }`}
+                        >
+                          <span>{day}</span>
+                          {hasItems && (
+                            <span
+                              className={`absolute bottom-1 w-1 h-1 rounded-full ${isSelected ? "bg-primary" : "bg-primary animate-pulse"}`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="mt-5 pt-4 border-t border-zinc-800/10 dark:border-zinc-800/40">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-500 font-bold uppercase tracking-wider">
+                    {attachCategories.map((c) => (
+                      <span key={c.id} className="flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-primary" />
+                        <span>{c.label}</span>
+                      </span>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttachCalendarMonth(new Date());
+                        setAttachSelectedDate(getLocalDateString());
+                      }}
+                      className="text-primary hover:underline cursor-pointer font-bold lowercase normal-case"
                     >
-                      {item.status.label}
-                    </span>
+                      Ir a Hoy
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* DERECHA: agenda del día elegido — copiado de Agenda Central Integrada */}
+              <div className="lg:col-span-7 flex flex-col gap-3 min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 py-2.5 px-4 bg-slate-50 dark:bg-black/40 border border-slate-150 dark:border-zinc-800/50 rounded-2xl">
+                  <div>
+                    <p className="text-[9px] text-zinc-400 font-bold uppercase tracking-widest">Día Seleccionado</p>
+                    <p className="text-xs md:text-sm font-extrabold text-black dark:text-zinc-200 mt-0.5" style={{ color: darkMode ? undefined : "#222222" }}>
+                      {formatDateFriendlyEs(effectiveAttachDate)}
+                    </p>
+                  </div>
+                  {attachSelectedDate && (
+                    <button
+                      type="button"
+                      onClick={() => setAttachSelectedDate(null)}
+                      className="px-2 py-1 text-[10px] text-primary font-bold hover:underline cursor-pointer self-start sm:self-auto shrink-0"
+                    >
+                      Hoy
+                    </button>
                   )}
-                </button>
-              ))
-            )}
+                </div>
+
+                {attachCategories.length > 1 && (
+                  <PillFilterBar
+                    options={attachCategories.map((c) => ({ id: c.id, label: c.label }))}
+                    activeValue={activeAttachCategory?.id || attachCategories[0]?.id || ""}
+                    onChange={(id) => setAttachCategoryId(id)}
+                    layoutIdPrefix="attachCategoryFilter"
+                  />
+                )}
+
+                <div className="flex-1 overflow-y-auto space-y-2 pr-0.5" style={{ maxHeight: "390px" }}>
+                  {itemsForSelectedDate.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-14 text-center">
+                      <p className="text-slate-400 dark:text-zinc-500 text-xs font-semibold max-w-sm italic">
+                        {activeAttachCategory ? "Nada para compartir acá este día." : "Todavía no hay nada guardado en ninguna sección."}
+                      </p>
+                    </div>
+                  ) : (
+                    itemsForSelectedDate.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => insertAttachableItem(item)}
+                        className="w-full p-3.5 rounded-2xl border transition-all flex items-start gap-3 cursor-pointer text-left border-zinc-200 dark:border-zinc-800 bg-white dark:bg-black/85 hover:bg-zinc-50 dark:hover:bg-zinc-900"
+                      >
+                        {activeAttachCategory && (
+                          <div className="p-2 bg-primary/10 text-primary rounded-xl shrink-0">
+                            <activeAttachCategory.icon className="w-4 h-4" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-extrabold text-xs truncate">{item.title}</p>
+                            {item.status && (
+                              <span
+                                className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  item.status.tone === "success"
+                                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                                    : "bg-red-500/10 text-red-600 dark:text-red-400"
+                                }`}
+                              >
+                                {item.status.label}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-400 dark:text-zinc-500 mt-1 truncate">{item.subtitle}</p>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>,

@@ -3068,6 +3068,8 @@ export default function App() {
                   detailedPayments={detailedPayments}
                   materiasInfo={materiasInfo}
                   examenes={examenes}
+                  horarios={horarios}
+                  tasks={tasks}
                   medicalRecords={medicalRecords}
                   meals={meals}
                 />
