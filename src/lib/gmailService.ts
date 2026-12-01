@@ -204,6 +204,13 @@ export async function trashGmailMessage(accessToken: string, messageId: string):
   await gmailFetch(accessToken, `/messages/${messageId}/trash`, "No se pudo eliminar el mensaje.", { method: "POST" });
 }
 
+export interface GmailAttachmentInput {
+  filename: string;
+  mimeType: string;
+  /** Base64 ESTÁNDAR (no base64url), sin el prefijo "data:...;base64," de FileReader. */
+  data: string;
+}
+
 export interface GmailComposeInput {
   to: string;
   cc?: string;
@@ -216,11 +223,24 @@ export interface GmailComposeInput {
   // que abran el mismo hilo, que dependen de In-Reply-To/References para agruparlo.
   inReplyTo?: string;
   references?: string;
+  attachments?: GmailAttachmentInput[];
 }
 
-// Arma el mensaje RFC 2822 crudo a mano (sin libs: no hay ninguna de MIME en este proyecto) y lo
-// manda en texto/html — el compose de GmailView usa RichTextEditor, que ya produce HTML.
-export async function sendGmailMessage(accessToken: string, input: GmailComposeInput): Promise<void> {
+// Un filename puede traer comillas que rompen el name="..."/filename="..." del header, o (muy
+// improbable, pero gratis de prevenir) un salto de línea — se sanea antes de interpolarlo.
+function sanitizeFilename(name: string): string {
+  return sanitizeHeaderValue(name).replace(/"/g, "");
+}
+
+function buildMimePart(headers: string[], base64Body: string): string {
+  return [...headers, "", wrapBase64Body(base64Body)].join("\r\n");
+}
+
+// Arma el mensaje RFC 2822 crudo a mano (sin libs: no hay ninguna de MIME en este proyecto). Sin
+// adjuntos es un solo part text/html (el compose de GmailView usa RichTextEditor, que ya produce
+// HTML); con adjuntos pasa a multipart/mixed, con el html como primer part y cada archivo como un
+// part attachment aparte.
+function buildRawMessage(input: GmailComposeInput): string {
   const headerLines = [`To: ${sanitizeHeaderValue(input.to)}`];
   if (input.cc) headerLines.push(`Cc: ${sanitizeHeaderValue(input.cc)}`);
   if (input.bcc) headerLines.push(`Bcc: ${sanitizeHeaderValue(input.bcc)}`);
@@ -228,11 +248,38 @@ export async function sendGmailMessage(accessToken: string, input: GmailComposeI
   if (input.inReplyTo) headerLines.push(`In-Reply-To: ${sanitizeHeaderValue(input.inReplyTo)}`);
   if (input.references) headerLines.push(`References: ${sanitizeHeaderValue(input.references)}`);
   headerLines.push("MIME-Version: 1.0");
-  headerLines.push('Content-Type: text/html; charset="UTF-8"');
-  headerLines.push("Content-Transfer-Encoding: base64");
 
-  const raw = `${headerLines.join("\r\n")}\r\n\r\n${wrapBase64Body(utf8ToBase64(input.bodyHtml))}`;
+  const attachments = input.attachments || [];
+  if (attachments.length === 0) {
+    headerLines.push('Content-Type: text/html; charset="UTF-8"');
+    headerLines.push("Content-Transfer-Encoding: base64");
+    return `${headerLines.join("\r\n")}\r\n\r\n${wrapBase64Body(utf8ToBase64(input.bodyHtml))}`;
+  }
 
+  const boundary = `fsrws_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+  headerLines.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
+
+  const parts = [
+    buildMimePart(['Content-Type: text/html; charset="UTF-8"', "Content-Transfer-Encoding: base64"], utf8ToBase64(input.bodyHtml)),
+    ...attachments.map((att) => {
+      const filename = sanitizeFilename(att.filename) || "adjunto";
+      return buildMimePart(
+        [
+          `Content-Type: ${att.mimeType || "application/octet-stream"}; name="${filename}"`,
+          `Content-Disposition: attachment; filename="${filename}"`,
+          "Content-Transfer-Encoding: base64",
+        ],
+        att.data
+      );
+    }),
+  ];
+
+  const body = parts.map((p) => `--${boundary}\r\n${p}`).join("\r\n") + `\r\n--${boundary}--`;
+  return `${headerLines.join("\r\n")}\r\n\r\n${body}`;
+}
+
+export async function sendGmailMessage(accessToken: string, input: GmailComposeInput): Promise<void> {
+  const raw = buildRawMessage(input);
   await gmailFetch(accessToken, "/messages/send", "No se pudo enviar el mensaje.", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

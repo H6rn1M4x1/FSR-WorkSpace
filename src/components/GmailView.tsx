@@ -26,8 +26,12 @@ import {
   Tag,
   Flag,
   MailOpen,
+  Paperclip,
+  FileText,
+  Calendar,
 } from "lucide-react";
 import { getAccessToken, initAuth, triggerSilentReauth } from "../lib/supabase";
+import { subscribeToCategory } from "../lib/firestoreSyncService";
 import {
   fetchGmailMessages,
   fetchGmailMessageFull,
@@ -37,7 +41,8 @@ import {
   sendGmailMessage,
   GmailApiError,
 } from "../lib/gmailService";
-import type { GmailLabel, GmailMessageFull, GmailMessageSummary } from "../types";
+import type { GmailLabel, GmailMessageFull, GmailMessageSummary, TurnoCompromiso } from "../types";
+import type { AddressEntry } from "./AddressBookModal";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { RichTextEditor } from "./RichTextEditor";
 import { useToast } from "../context/ToastContext";
@@ -45,6 +50,25 @@ import { useToast } from "../context/ToastContext";
 interface GmailViewProps {
   darkMode: boolean;
   userEmail?: string;
+  turnosCompromisos?: TurnoCompromiso[];
+}
+
+interface ComposeAttachment {
+  filename: string;
+  mimeType: string;
+  /** Base64 estándar (sin el prefijo data:...;base64, de FileReader), tal como lo espera gmailService. */
+  data: string;
+  size: number;
+}
+
+// Tope prudente por debajo del límite real de Gmail (~25MB del mensaje entero, de por sí ya
+// inflado ~33% por la codificación base64) — mejor avisar acá con un mensaje claro que dejar que
+// falle el envío sin explicación.
+const MAX_ATTACHMENTS_BYTES = 18 * 1024 * 1024;
+
+interface GmailContact {
+  name: string;
+  email: string;
 }
 
 interface FolderEntry {
@@ -152,6 +176,72 @@ function buildQuotedBody(original: GmailMessageFull): string {
   return `<br><br><div style="border-left:2px solid #999;margin-left:4px;padding-left:12px;color:#888">${headerLine}<br>${content}</div>`;
 }
 
+// Input de destinatarios con sugerencias — el texto después de la ÚLTIMA coma es lo que se está
+// escribiendo "ahora" (lo que permite sugerir sin romper una lista de varios destinatarios ya
+// cargada); al elegir una sugerencia, reemplaza solo ese último fragmento por "Nombre <email>" y
+// deja la coma puesta para seguir agregando.
+function RecipientInput({
+  value,
+  onChange,
+  placeholder,
+  contacts,
+  darkMode,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  contacts: GmailContact[];
+  darkMode: boolean;
+}) {
+  const [focused, setFocused] = useState(false);
+  const currentFragment = value.split(",").pop()?.trim().toLowerCase() || "";
+  const suggestions =
+    focused && currentFragment.length > 0
+      ? contacts
+          .filter((c) => c.email.toLowerCase().includes(currentFragment) || c.name.toLowerCase().includes(currentFragment))
+          .slice(0, 6)
+      : [];
+
+  const pick = (c: GmailContact) => {
+    const parts = value.split(",");
+    parts[parts.length - 1] = ` ${c.name} <${c.email}>`;
+    onChange(`${parts.join(",").trim()}, `);
+  };
+
+  return (
+    <div className="relative">
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setTimeout(() => setFocused(false), 150)}
+        placeholder={placeholder}
+        className={INPUT_CLS(darkMode)}
+      />
+      {suggestions.length > 0 && (
+        <div
+          className={`absolute z-20 top-full left-0 right-0 mt-1 p-1 rounded-xl border shadow-lg max-h-40 overflow-y-auto force-solid-bg ${
+            darkMode ? "bg-zinc-950 border-zinc-800" : "bg-white border-slate-200"
+          }`}
+        >
+          {suggestions.map((c) => (
+            <button
+              key={c.email}
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pick(c)}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer truncate"
+            >
+              <span className="font-bold">{c.name}</span>{" "}
+              <span className="text-slate-400 dark:text-zinc-500">{c.email}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 type ComposeMode = "new" | "reply" | "replyAll" | "forward";
 interface ComposeState {
   mode: ComposeMode;
@@ -160,6 +250,7 @@ interface ComposeState {
   bcc: string;
   subject: string;
   body: string;
+  attachments: ComposeAttachment[];
   threadId?: string;
   inReplyTo?: string;
   references?: string;
@@ -390,11 +481,14 @@ function MessageReader({ message, isLoading, darkMode }: { message: GmailMessage
   );
 }
 
-export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
+export default function GmailView({ darkMode, userEmail, turnosCompromisos }: GmailViewProps) {
   const isMobile = useIsMobile();
   const { showToast } = useToast();
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [labels, setLabels] = useState<GmailLabel[]>([]);
+  const [addressBookEntries, setAddressBookEntries] = useState<AddressEntry[]>([]);
+  const [attachAppPickerOpen, setAttachAppPickerOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [activeFolder, setActiveFolder] = useState<FolderEntry>(SYSTEM_FOLDERS[0]);
   const [searchDraft, setSearchDraft] = useState("");
@@ -424,6 +518,15 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
         .sort((a, b) => a.name.localeCompare(b.name)),
     [labels]
   );
+
+  // El Libro de Direcciones (AddressBookModal.tsx) es en general de lugares (consultorios,
+  // hospitales), no de personas — pero algunas entradas sí tienen un email cargado, y esas sirven
+  // como sugerencia de destinatario acá. Misma categoría/patrón de Firestore que ya usa ese modal.
+  useEffect(() => {
+    const activeUserId = (userEmail || "hernanmaximiliano10@gmail.com").toLowerCase().trim();
+    const unsubscribe = subscribeToCategory(activeUserId, "address_book", (items: AddressEntry[]) => setAddressBookEntries(items));
+    return () => unsubscribe();
+  }, [userEmail]);
 
   // Mismo patrón que DriveFolderVisualizer.tsx: cada vista que necesita el token de Google
   // registra su propia instancia de initAuth (además de la global de App.tsx), así no depende de
@@ -481,6 +584,24 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
     loadMessages(activeFolder, accessToken, searchQuery);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accessToken, activeFolder, searchQuery]);
+
+  // Sugerencias de destinatario para el compose: combina el Libro de Direcciones (solo entradas
+  // con email cargado) con los remitentes de los mensajes ya traídos en esta sesión — no hay un
+  // endpoint de "todos mis contactos" en el scope actual, así que esto es lo más parecido sin
+  // pedir un permiso nuevo (gente con la que ya te escribiste, más lo que vos mismo guardaste).
+  const knownContacts: GmailContact[] = useMemo(() => {
+    const map = new Map<string, GmailContact>();
+    for (const entry of addressBookEntries) {
+      if (entry.email) map.set(entry.email.toLowerCase(), { name: entry.name, email: entry.email });
+    }
+    for (const m of messages) {
+      if (m.fromEmail && !map.has(m.fromEmail.toLowerCase())) map.set(m.fromEmail.toLowerCase(), { name: m.from, email: m.fromEmail });
+    }
+    if (selectedMessage?.fromEmail && !map.has(selectedMessage.fromEmail.toLowerCase())) {
+      map.set(selectedMessage.fromEmail.toLowerCase(), { name: selectedMessage.from, email: selectedMessage.fromEmail });
+    }
+    return Array.from(map.values());
+  }, [addressBookEntries, messages, selectedMessage]);
 
   const openMessage = async (id: string) => {
     if (!accessToken) return;
@@ -569,7 +690,7 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
 
   const openNewCompose = () => {
     setShowCcBcc(false);
-    setComposeState({ mode: "new", to: "", cc: "", bcc: "", subject: "", body: "" });
+    setComposeState({ mode: "new", to: "", cc: "", bcc: "", subject: "", body: "", attachments: [] });
   };
 
   const openReply = (all: boolean) => {
@@ -584,6 +705,7 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
       bcc: "",
       subject: `Re: ${subjectBase}`,
       body: buildQuotedBody(m),
+      attachments: [],
       threadId: m.threadId,
       inReplyTo: m.messageIdHeader,
       references: m.messageIdHeader,
@@ -595,13 +717,60 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
     const m = selectedMessage;
     const subjectBase = m.subject.replace(/^\s*(re|fwd?):\s*/i, "");
     setShowCcBcc(false);
-    setComposeState({ mode: "forward", to: "", cc: "", bcc: "", subject: `Fwd: ${subjectBase}`, body: buildQuotedBody(m) });
+    setComposeState({ mode: "forward", to: "", cc: "", bcc: "", subject: `Fwd: ${subjectBase}`, body: buildQuotedBody(m), attachments: [] });
+  };
+
+  // FileReader da un data: URL completo ("data:<mime>;base64,<...>") — gmailService solo quiere la
+  // parte base64 (arma sus propios headers MIME con el mimeType real del File).
+  const handleFilesPicked = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const readFile = (file: File) =>
+      new Promise<ComposeAttachment>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = reader.result as string;
+          resolve({
+            filename: file.name,
+            mimeType: file.type || "application/octet-stream",
+            data: result.slice(result.indexOf(",") + 1),
+            size: file.size,
+          });
+        };
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+    try {
+      const picked = await Promise.all(Array.from(files).map(readFile));
+      setComposeState((prev) => (prev ? { ...prev, attachments: [...prev.attachments, ...picked] } : prev));
+    } catch {
+      showToast("No se pudo leer uno de los archivos.", "error");
+    }
+  };
+
+  const removeAttachment = (index: number) => {
+    setComposeState((prev) => (prev ? { ...prev, attachments: prev.attachments.filter((_, i) => i !== index) } : prev));
+  };
+
+  // Inserta un resumen del turno/compromiso elegido como un bloque al final del cuerpo (no como
+  // archivo adjunto aparte) — así quien lo recibe lo ve directo en el mail, sin tener que abrir nada.
+  const insertTurnoIntoCompose = (t: TurnoCompromiso) => {
+    const block = `<div style="border:1px solid #ccc;border-radius:10px;padding:12px;margin:10px 0;font-family:sans-serif">
+      <p style="margin:0 0 4px;font-weight:bold">${escapeHtml(t.descripcion)}</p>
+      <p style="margin:0;font-size:12px;color:#777">${escapeHtml(t.categoria)} · ${escapeHtml(formatFullDate(t.fecha))}${t.lugar ? ` · ${escapeHtml(t.lugar)}` : ""}</p>
+      ${t.doctor ? `<p style="margin:4px 0 0;font-size:12px;color:#777">Profesional: ${escapeHtml(t.doctor)}</p>` : ""}
+    </div>`;
+    setComposeState((prev) => (prev ? { ...prev, body: prev.body + block } : prev));
   };
 
   const handleSend = async () => {
     if (!accessToken || !composeState) return;
     if (!composeState.to.trim()) {
       showToast("Ingresá al menos un destinatario.", "error");
+      return;
+    }
+    const totalBytes = composeState.attachments.reduce((sum, a) => sum + a.size, 0);
+    if (totalBytes > MAX_ATTACHMENTS_BYTES) {
+      showToast("Los adjuntos superan el límite de Gmail (~18 MB en total). Sacá alguno para poder enviar.", "error");
       return;
     }
     setIsSending(true);
@@ -615,6 +784,7 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
         threadId: composeState.threadId,
         inReplyTo: composeState.inReplyTo,
         references: composeState.references,
+        attachments: composeState.attachments.map((a) => ({ filename: a.filename, mimeType: a.mimeType, data: a.data })),
       });
       showToast("Mensaje enviado.", "success");
       setComposeState(null);
@@ -714,7 +884,7 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
   );
 
   const header = (
-    <div className="flex items-center gap-2 mb-3">
+    <div className={`flex items-center gap-2 mb-3 pb-3 border-b ${darkMode ? "border-zinc-800/60" : "border-zinc-200/60"}`}>
       {isMobile && (
         <button
           type="button"
@@ -753,16 +923,6 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
       >
         <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
       </button>
-      {!isMobile && (
-        <button
-          type="button"
-          onClick={openNewCompose}
-          disabled={!accessToken}
-          className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary-hover transition-all cursor-pointer shrink-0 disabled:opacity-40"
-        >
-          <SquarePen className="w-3.5 h-3.5" /> Redactar
-        </button>
-      )}
     </div>
   );
 
@@ -866,11 +1026,12 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
             </button>
           </div>
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-2.5">
-            <input
+            <RecipientInput
               value={composeState.to}
-              onChange={(e) => setComposeState({ ...composeState, to: e.target.value })}
+              onChange={(to) => setComposeState({ ...composeState, to })}
               placeholder="Para"
-              className={INPUT_CLS(darkMode)}
+              contacts={knownContacts}
+              darkMode={darkMode}
             />
             {!showCcBcc ? (
               <button type="button" onClick={() => setShowCcBcc(true)} className="text-[11px] font-bold text-primary cursor-pointer">
@@ -878,17 +1039,19 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
               </button>
             ) : (
               <>
-                <input
+                <RecipientInput
                   value={composeState.cc}
-                  onChange={(e) => setComposeState({ ...composeState, cc: e.target.value })}
+                  onChange={(cc) => setComposeState({ ...composeState, cc })}
                   placeholder="Cc"
-                  className={INPUT_CLS(darkMode)}
+                  contacts={knownContacts}
+                  darkMode={darkMode}
                 />
-                <input
+                <RecipientInput
                   value={composeState.bcc}
-                  onChange={(e) => setComposeState({ ...composeState, bcc: e.target.value })}
+                  onChange={(bcc) => setComposeState({ ...composeState, bcc })}
                   placeholder="Cco"
-                  className={INPUT_CLS(darkMode)}
+                  contacts={knownContacts}
+                  darkMode={darkMode}
                 />
               </>
             )}
@@ -899,6 +1062,56 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
               className={INPUT_CLS(darkMode)}
             />
             <RichTextEditor value={composeState.body} onChange={(body) => setComposeState({ ...composeState, body })} placeholder="Escribí tu mensaje..." />
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  handleFilesPicked(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 cursor-pointer transition-colors"
+              >
+                <Paperclip className="w-3.5 h-3.5" /> Adjuntar archivo
+              </button>
+              {!!turnosCompromisos?.length && (
+                <button
+                  type="button"
+                  onClick={() => setAttachAppPickerOpen(true)}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 cursor-pointer transition-colors"
+                >
+                  <FileText className="w-3.5 h-3.5" /> Adjuntar de la app
+                </button>
+              )}
+            </div>
+            {composeState.attachments.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {composeState.attachments.map((a, i) => (
+                  <span
+                    key={`${a.filename}-${i}`}
+                    className="flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+                  >
+                    <Paperclip className="w-3 h-3 shrink-0" />
+                    <span className="truncate max-w-[160px]">{a.filename}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeAttachment(i)}
+                      className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-zinc-700 cursor-pointer"
+                      title="Quitar adjunto"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
           <div className={`flex items-center justify-end gap-2 px-4 sm:px-6 py-3 border-t shrink-0 ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
             <button
@@ -916,6 +1129,59 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
             >
               {isSending && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Enviar
             </button>
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
+
+  const attachAppPickerModal =
+    attachAppPickerOpen &&
+    createPortal(
+      <div
+        className="fixed inset-0 z-[96] flex items-center justify-center bg-black/50 p-4"
+        onClick={() => setAttachAppPickerOpen(false)}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`w-full max-w-md max-h-[80vh] flex flex-col overflow-hidden rounded-3xl border force-solid-bg ${
+            darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
+          }`}
+        >
+          <div className={`flex items-center justify-between px-5 py-4 border-b shrink-0 ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
+            <h3 className="font-extrabold text-sm flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-primary" /> Adjuntar un turno/compromiso
+            </h3>
+            <button
+              type="button"
+              onClick={() => setAttachAppPickerOpen(false)}
+              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800 text-zinc-400 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
+            {(turnosCompromisos || []).length === 0 ? (
+              <p className="text-center text-sm text-slate-400 dark:text-zinc-500 py-10 px-4">No tenés turnos o compromisos guardados.</p>
+            ) : (
+              turnosCompromisos!.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    insertTurnoIntoCompose(t);
+                    setAttachAppPickerOpen(false);
+                  }}
+                  className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-zinc-800/60 cursor-pointer transition-colors"
+                >
+                  <p className="text-xs font-bold truncate">{t.descripcion}</p>
+                  <p className="text-[11px] text-slate-400 dark:text-zinc-500 truncate">
+                    {t.categoria} · {formatFullDate(t.fecha)}
+                    {t.lugar ? ` · ${t.lugar}` : ""}
+                  </p>
+                </button>
+              ))
+            )}
           </div>
         </div>
       </div>,
@@ -971,8 +1237,8 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
   if (isMobile) {
     return (
       <div className="animate-fade-in px-3 pt-1 pb-6">
-        {header}
         <div className={OUTER_GLASS(darkMode)}>
+          {header}
           {selectedId ? (
             <div className={`${PANEL(darkMode)} p-4`}>
               <button
@@ -993,6 +1259,7 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
           )}
         </div>
         {composeModal}
+        {attachAppPickerModal}
         {mobileSidebarDrawer}
       </div>
     );
@@ -1000,15 +1267,16 @@ export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
 
   return (
     <div className="animate-fade-in px-3 sm:px-6 pt-1 sm:pt-1.5 pb-6">
-      {header}
       <div className={OUTER_GLASS(darkMode)}>
+        {header}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          <div className={`${PANEL(darkMode)} p-3 lg:col-span-3 max-h-[70vh] overflow-y-auto`}>{renderSidebarContent()}</div>
+          <div className={`${PANEL(darkMode)} p-3 lg:col-span-2 max-h-[70vh] overflow-y-auto`}>{renderSidebarContent()}</div>
           <div className={`${PANEL(darkMode)} lg:col-span-4 max-h-[70vh] overflow-y-auto`}>{list}</div>
-          <div className={`${PANEL(darkMode)} p-5 lg:col-span-5 max-h-[70vh]`}>{reader}</div>
+          <div className={`${PANEL(darkMode)} p-5 lg:col-span-6 max-h-[70vh]`}>{reader}</div>
         </div>
       </div>
       {composeModal}
+      {attachAppPickerModal}
     </div>
   );
 }

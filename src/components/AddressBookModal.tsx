@@ -33,6 +33,9 @@ export interface AddressEntry {
   address: string; // e.g., "San Luis 432 Oeste, Capital, San Juan"
   lat?: number;
   lon?: number;
+  // Opcional — solo para poder usar esta entrada como sugerencia de destinatario al redactar un
+  // correo en Gmail (src/components/GmailView.tsx). La mayoría de las entradas no la van a tener.
+  email?: string;
   notes?: string;
   isFavorite?: boolean;
   // Posición manual en la lista (menor = primero). Sin definir para entradas que nunca se
@@ -315,6 +318,7 @@ export const AddressBookModal: React.FC<AddressBookModalProps> = ({
   const [newName, setNewName] = useState("");
   const newNameInputRef = useRef<HTMLInputElement>(null);
   const [newAddress, setNewAddress] = useState("");
+  const [newEmail, setNewEmail] = useState("");
   const [newLat, setNewLat] = useState<string>("");
   const [newLon, setNewLon] = useState<string>("");
   const [newNotes, setNewNotes] = useState("");
@@ -394,6 +398,7 @@ export const AddressBookModal: React.FC<AddressBookModalProps> = ({
     setNewAddress(currentSelected?.address || currentSelected?.name || "");
     setNewLat(currentSelected?.lat ? String(currentSelected.lat) : "");
     setNewLon(currentSelected?.lon ? String(currentSelected.lon) : "");
+    setNewEmail("");
     setNewNotes("");
     setEditingId(null);
     setShowAddForm(true);
@@ -408,6 +413,7 @@ export const AddressBookModal: React.FC<AddressBookModalProps> = ({
     setNewAddress(entry.address);
     setNewLat(entry.lat ? String(entry.lat) : "");
     setNewLon(entry.lon ? String(entry.lon) : "");
+    setNewEmail(entry.email || "");
     setNewNotes(entry.notes || "");
     setEditingId(entry.id);
     setShowAddForm(true);
@@ -429,6 +435,7 @@ export const AddressBookModal: React.FC<AddressBookModalProps> = ({
           address: newAddress.trim(),
           lat: newLat ? parseFloat(newLat) : undefined,
           lon: newLon ? parseFloat(newLon) : undefined,
+          email: newEmail.trim() || undefined,
           notes: newNotes.trim() || undefined,
         };
         updated = entries.map((item) => (item.id === editingId ? changedEntry : item));
@@ -439,6 +446,7 @@ export const AddressBookModal: React.FC<AddressBookModalProps> = ({
           address: newAddress.trim(),
           lat: newLat ? parseFloat(newLat) : undefined,
           lon: newLon ? parseFloat(newLon) : undefined,
+          email: newEmail.trim() || undefined,
           notes: newNotes.trim() || undefined,
           isFavorite: true,
         };
@@ -456,6 +464,7 @@ export const AddressBookModal: React.FC<AddressBookModalProps> = ({
       setNewAddress("");
       setNewLat("");
       setNewLon("");
+      setNewEmail("");
       setNewNotes("");
       scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
@@ -581,6 +590,7 @@ export const AddressBookModal: React.FC<AddressBookModalProps> = ({
                 setNewAddress("");
                 setNewLat("");
                 setNewLon("");
+                setNewEmail("");
                 setNewNotes("");
                 setShowAddForm(!showAddForm);
                 if (!showAddForm) setTimeout(() => newNameInputRef.current?.focus(), 50);
@@ -680,6 +690,19 @@ export const AddressBookModal: React.FC<AddressBookModalProps> = ({
                     className="w-full px-3 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-100 outline-none"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                  Email (opcional)
+                </label>
+                <input
+                  type="email"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder="Para poder sugerirlo al redactar un mail en Gmail"
+                  className="w-full px-3 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-100 outline-none"
+                />
               </div>
 
               <div>
