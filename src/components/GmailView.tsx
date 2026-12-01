@@ -82,6 +82,12 @@ interface GmailViewProps {
   tasks?: AcademicTask[];
   medicalRecords?: MedicalRecord[];
   meals?: MealPlan[];
+  /** Cambia (nonce distinto cada vez) para abrir "Redactar" vacío — usado por el "+" de la barra
+   *  inferior en mobile cuando ya se está parado en Gmail (ver TAB_TO_QUICK_ADD_CATEGORY/
+   *  handleQuickAdd en App.tsx, mismo mecanismo que autoOpenCompose de NotesView.tsx). */
+  autoOpenCompose?: number;
+  /** Avisa que ya se consumió autoOpenCompose, para que App.tsx lo vuelva a dejar en undefined. */
+  onComposeHandled?: () => void;
 }
 
 // Tope prudente por debajo del límite real de Gmail (~25MB del mensaje entero, de por sí ya
@@ -578,6 +584,7 @@ function ReaderActionBar({
   onDelete,
   onMarkUnread,
   darkMode,
+  isMobile,
 }: {
   canArchive: boolean;
   canDelete: boolean;
@@ -588,7 +595,39 @@ function ReaderActionBar({
   onDelete: () => void;
   onMarkUnread: () => void;
   darkMode: boolean;
+  isMobile?: boolean;
 }) {
+  // En mobile: dos filas separadas por una línea propia (Responder/Reenviar a todo ancho, sin "A
+  // todos" — no entra cómodo en una pantalla angosta) en vez de la fila única con wrap de desktop;
+  // el borde de arriba de todo el bloque es el que lo separa del botón "Volver".
+  if (isMobile) {
+    return (
+      <div className={`pt-3 pb-3 mb-3 border-t border-b ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onReply}
+            className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer transition-all"
+          >
+            <Reply className="w-4 h-4" /> Responder
+          </button>
+          <button
+            type="button"
+            onClick={onForward}
+            className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer transition-all"
+          >
+            <Forward className="w-4 h-4" /> Reenviar
+          </button>
+        </div>
+        <div className={`flex items-center justify-end gap-0.5 pt-3 mt-3 border-t ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
+          <RowActionButton onClick={onMarkUnread} title="Marcar como no leído" Icon={MailOpen} />
+          {canArchive && <RowActionButton onClick={onArchive} title="Archivar" Icon={Archive} />}
+          {canDelete && <RowActionButton onClick={onDelete} title="Eliminar" danger Icon={Trash2} />}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={`flex items-center flex-wrap gap-1.5 pb-3 mb-3 border-b ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
       <button
@@ -683,6 +722,8 @@ export default function GmailView({
   tasks,
   medicalRecords,
   meals,
+  autoOpenCompose,
+  onComposeHandled,
 }: GmailViewProps) {
   const isMobile = useIsMobile();
   const { showToast } = useToast();
@@ -720,6 +761,9 @@ export default function GmailView({
   // El fondo (todo lo que queda detrás del modal de redactar) no debe poder scrollear mientras
   // está abierto — mismo hook que ya usan los demás modales de la app (AddressBookModal, etc.).
   useLockBodyScroll(composeState !== null);
+  // Contador global independiente del de arriba (ver useLockBodyScroll): el fondo debe quedar
+  // quieto también mientras este drawer lateral está abierto, sin pisar el bloqueo del compose.
+  useLockBodyScroll(sidebarDrawerOpen);
 
   const userLabelFolders: FolderEntry[] = useMemo(
     () =>
@@ -925,8 +969,13 @@ export default function GmailView({
     else setIsLoading(true);
     setListError(null);
     try {
+      // Con una búsqueda de texto activa, igual que el buscador real de Gmail: se busca en TODO
+      // el correo, no solo en la carpeta que se estaba mirando — así un mensaje archivado o
+      // guardado bajo una etiqueta (fuera de Recibidos) también aparece. Mandar labelIds Y query
+      // juntos los combina como un Y lógico, así que un resultado que ya no está en esa carpeta
+      // quedaba afuera aunque calzara con el texto buscado.
       const { messages: fetched, nextPageToken: newNextPageToken } = await fetchGmailMessages(token, {
-        labelIds: folder.labelIds,
+        labelIds: query ? undefined : folder.labelIds,
         query: query || undefined,
         pageToken,
       });
@@ -1063,6 +1112,16 @@ export default function GmailView({
     setShowCcBcc(false);
     setComposeState({ mode: "new", to: "", cc: "", bcc: "", subject: "", body: "", attachments: [] });
   };
+
+  // Mismo mecanismo que autoOpenCompose en NotesView.tsx: el "+" de la barra inferior en mobile
+  // dispara esto cuando ya se está parado en Gmail, en vez de crear una nota nueva.
+  useEffect(() => {
+    if (autoOpenCompose) {
+      openNewCompose();
+      onComposeHandled?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpenCompose]);
 
   const openReply = (all: boolean) => {
     if (!selectedMessage) return;
@@ -1337,6 +1396,7 @@ export default function GmailView({
           onDelete={() => deleteMessage(selectedMessage.id)}
           onMarkUnread={() => markUnread(selectedMessage.id)}
           darkMode={darkMode}
+          isMobile={isMobile}
         />
       )}
       {messageError ? (
@@ -1364,10 +1424,10 @@ export default function GmailView({
           onClick={() => setComposeState(null)}
         >
           <motion.div
-            initial={{ opacity: 0, y: 24, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 24, scale: 0.97 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
+            initial={isMobile ? { opacity: 0, y: "100%" } : { opacity: 0, y: 24, scale: 0.97 }}
+            animate={isMobile ? { opacity: 1, y: 0 } : { opacity: 1, y: 0, scale: 1 }}
+            exit={isMobile ? { opacity: 0, y: "100%" } : { opacity: 0, y: 24, scale: 0.97 }}
+            transition={{ duration: 0.25, ease: "easeOut" }}
             onClick={(e) => e.stopPropagation()}
             className={`w-full sm:max-w-xl max-h-[92vh] sm:max-h-[85vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border force-solid-bg ${
               darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
@@ -1377,13 +1437,17 @@ export default function GmailView({
             <h3 className="font-extrabold text-sm">
               {composeState.mode === "new" ? "Mensaje nuevo" : composeState.mode === "forward" ? "Reenviar" : "Responder"}
             </h3>
-            <button
-              type="button"
-              onClick={() => setComposeState(null)}
-              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800 text-zinc-400 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {/* En mobile se abre como bottom sheet: se cierra tocando afuera o con "Cancelar" más
+                abajo, sin una X (mismo criterio ya aplicado a las otras hojas inferiores de la app). */}
+            {!isMobile && (
+              <button
+                type="button"
+                onClick={() => setComposeState(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800 text-zinc-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-2.5">
             <RecipientInput
@@ -1488,16 +1552,16 @@ export default function GmailView({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-[96] flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-[96] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4"
           onClick={() => setAttachAppPickerOpen(false)}
         >
           <motion.div
-            initial={{ opacity: 0, y: 16, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 16, scale: 0.97 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
+            initial={isMobile ? { opacity: 0, y: "100%" } : { opacity: 0, y: 16, scale: 0.97 }}
+            animate={isMobile ? { opacity: 1, y: 0 } : { opacity: 1, y: 0, scale: 1 }}
+            exit={isMobile ? { opacity: 0, y: "100%" } : { opacity: 0, y: 16, scale: 0.97 }}
+            transition={{ duration: 0.25, ease: "easeOut" }}
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-5xl max-h-[85vh] flex flex-col overflow-hidden rounded-3xl border force-solid-bg ${
+            className={`w-full sm:max-w-5xl max-h-[90vh] sm:max-h-[85vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border force-solid-bg ${
               darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
             }`}
           >
@@ -1505,13 +1569,17 @@ export default function GmailView({
             <h3 className="font-extrabold text-sm flex items-center gap-2">
               <Calendar className="w-4 h-4 text-primary" /> Selector de Fechas e Información a Compartir
             </h3>
-            <button
-              type="button"
-              onClick={() => setAttachAppPickerOpen(false)}
-              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800 text-zinc-400 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {/* En mobile se abre como bottom sheet: se cierra tocando afuera, sin una X (mismo
+                criterio ya aplicado a las otras hojas inferiores de la app). */}
+            {!isMobile && (
+              <button
+                type="button"
+                onClick={() => setAttachAppPickerOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800 text-zinc-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 sm:p-5">
@@ -1700,9 +1768,9 @@ export default function GmailView({
     document.body
   );
 
-  // El drawer de carpetas en mobile se deja traslúcido (glass), no force-solid-bg: es un panel
-  // flotante por encima del contenido (igual que el drawer de carpetas de NotesView.tsx), no una
-  // página de pantalla completa — ahí sí hace falta forzar sólido.
+  // Pedido explícito: a diferencia del drawer de carpetas de NotesView.tsx (que sí se deja
+  // traslúcido), este queda sólido (force-solid-bg) y el fondo detrás se desenfoca (backdrop-blur)
+  // en vez de solo oscurecerse — para que se note que es un panel aparte, no un overlay liviano.
   const mobileSidebarDrawer =
     isMobile &&
     createPortal(
@@ -1715,7 +1783,7 @@ export default function GmailView({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="fixed inset-0 z-[90] bg-black/50"
+              className="fixed inset-0 z-[90] bg-black/50 backdrop-blur-sm"
               onClick={() => setSidebarDrawerOpen(false)}
             />
             <motion.div
@@ -1724,8 +1792,8 @@ export default function GmailView({
               animate={{ x: 0 }}
               exit={{ x: "-110%" }}
               transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.8 }}
-              className={`fixed left-3 top-16 bottom-20 z-[91] w-[72vw] max-w-[280px] rounded-3xl border p-4 overflow-y-auto shadow-2xl ${
-                darkMode ? "bg-zinc-900/60 border-zinc-800" : "bg-white/80 border-slate-200"
+              className={`fixed left-3 top-16 bottom-20 z-[91] w-[72vw] max-w-[280px] rounded-3xl border p-4 overflow-y-auto shadow-2xl force-solid-bg ${
+                darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
               }`}
             >
               <div className="flex justify-end mb-2">
@@ -1759,7 +1827,7 @@ export default function GmailView({
                   setSelectedId(null);
                   setSelectedMessage(null);
                 }}
-                className="flex items-center gap-1.5 text-xs font-bold text-primary cursor-pointer mb-1"
+                className="flex items-center gap-1.5 text-xs font-bold text-primary cursor-pointer mb-2.5"
               >
                 <ChevronLeft className="w-4 h-4" />
                 Volver
