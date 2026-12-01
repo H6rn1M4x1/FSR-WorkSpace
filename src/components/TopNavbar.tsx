@@ -239,6 +239,10 @@ interface TopNavbarProps {
     category: "turno" | "finanzas" | "universidad" | "salud" | "comidas" | "notas",
     date?: string,
   ) => void;
+  /** Fecha fijada en el filtro del calendario de Inicio (o null si no hay ninguna) — así el "+"
+   *  de acá puede precargarla al agregar algo, igual que ya hace el botón "Agendar" de Inicio,
+   *  cuando el usuario está parado en esa sección y después aprieta "+" en vez de "Agendar". */
+  homeSelectedDate?: string | null;
 }
 
 // Fila de sub-pestañas anidadas (ej. Doctores/Presión Arterial/Estudios/Medicamentos) dibujada
@@ -468,6 +472,7 @@ export default function TopNavbar({
   doctors = [],
   medicalRecords = [],
   onQuickAdd,
+  homeSelectedDate,
 }: TopNavbarProps) {
   const isMobile = useIsMobile();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -1305,7 +1310,12 @@ export default function TopNavbar({
                     type="button"
                     onClick={() => {
                       setQuickAddMenuOpen(false);
-                      onQuickAdd?.(opt.id);
+                      // Este menú genérico solo se ve estando en Inicio o en una sección sin
+                      // formulario propio (ver TAB_TO_QUICK_ADD_CATEGORY) — si es Inicio y hay
+                      // una fecha fijada en su calendario, se precarga esa en vez de la de hoy:
+                      // si el usuario estaba viendo ese día, lo lógico es que lo nuevo sea para
+                      // ese día, igual que ya hace el botón "Agendar" de Inicio.
+                      onQuickAdd?.(opt.id, currentTab === "home" ? (homeSelectedDate || undefined) : undefined);
                     }}
                     className={`w-full flex items-center justify-center gap-2.5 p-3 rounded-2xl text-xs font-semibold transition-all cursor-pointer ${
                       darkMode ? "bg-zinc-900/60 text-zinc-300 hover:bg-zinc-800" : "bg-zinc-100/70 text-black hover:bg-zinc-200"

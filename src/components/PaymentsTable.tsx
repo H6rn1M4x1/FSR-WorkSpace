@@ -20,7 +20,8 @@ import { buildPaymentFileName, guessExtFromDataUrl } from "../utils/paymentFileN
 import { PaymentIconPicker } from "./PaymentIconPicker";
 import { PaymentIconGlyph } from "./PaymentIconGlyph";
 import { getEffectivePaymentIconId } from "../utils/paymentIcons";
-import { PaymentMethodCardResolved, PaymentMethodCardGallery } from "./PaymentMethodPicker";
+import { PaymentMethodCardResolved, PaymentMethodCardGallery, describeCard } from "./PaymentMethodPicker";
+import { usePaymentMethods } from "../hooks/usePaymentMethods";
 import {
   Plus,
   Trash2,
@@ -686,6 +687,10 @@ export default function PaymentsTable({
   const [conQuePagar, setConQuePagar] = useState("");
   // Mismo fallback que el resto del archivo para identificar al usuario ante Firestore.
   const paymentMethodsUserId = userEmail || "hernanmaximiliano10@gmail.com";
+  // Se necesita acá (y no solo adentro de PaymentMethodCardResolved) para decidir, pago por
+  // pago, si realmente hay una tarjeta vigente que mostrar — ver nota en el franja superpuesta
+  // más abajo sobre por qué alcanza con mirar p.conQuePagar.
+  const { cards: paymentMethodCards } = usePaymentMethods(paymentMethodsUserId);
   const [dondePagar, setDondePagar] = useState("");
   const [facturaFile, setFacturaFile] = useState<File | null>(null);
   const [comprobanteFile, setComprobanteFile] = useState<File | null>(null);
@@ -1692,6 +1697,17 @@ export default function PaymentsTable({
             const estado = computeEstado(p);
             const today = new Date().toISOString().split("T")[0];
             const vencido = !p.pago && p.fechaVencimiento < today;
+            // p.conQuePagar puede ser un texto que ya no matchea ninguna tarjeta de la billetera
+            // (se borró la tarjeta, o es un método viejo tipeado a mano) — en ese caso,
+            // PaymentMethodCardResolved cae a un <span> de texto plano mucho más bajo que la
+            // franja de tarjeta real, pero el wrapper de abajo sigue aplicando el mismo margen
+            // negativo pensado para esa franja alta. Sin este chequeo, ese margen negativo tapa
+            // parte de la nota de ARRIBA (la de este mismo pago) en vez de solo la franja, y la
+            // próxima tarjeta de la lista termina arrancando antes de tiempo — el solapamiento
+            // reportado en pagos "sin tarjeta vinculada".
+            const resolvedPaymentCard = p.conQuePagar
+              ? paymentMethodCards.find((c) => describeCard(c) === p.conQuePagar)
+              : undefined;
             return (
               <motion.div
                 key={p.id}
@@ -1803,7 +1819,7 @@ export default function PaymentsTable({
                   </div>
                 </div>
 
-                {p.conQuePagar && (
+                {resolvedPaymentCard && (
                   <div className="-mt-7 payment-overlap-strip-wrap" onClick={(e) => e.stopPropagation()}>
                     <PaymentMethodCardResolved
                       userId={paymentMethodsUserId}
