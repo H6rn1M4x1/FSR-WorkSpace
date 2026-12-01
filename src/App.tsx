@@ -2266,11 +2266,13 @@ export default function App() {
   }, [isInitialLoadDone, turnosCompromisos, tasks]);
 
   // Agenda los partidos del equipo favorito del mes automáticamente (sin que el usuario tenga
-  // que apretar "Agendar Partidos del Mes en Agenda") — se dispara al cargar la app y cuando
-  // cambia el equipo favorito; syncMonthlyMatches ya controla por su cuenta (localStorage + los
-  // partidos que ya haya en turnosCompromisos) no repetir la sincronización de un mismo mes.
+  // que apretar "Agendar Partidos del Mes en Agenda") — se dispara al cargar la app (una vez por
+  // sesión, ya que la dependencia es solo favoriteTeam) y cuando cambia el equipo favorito;
+  // syncMonthlyMatches ya controla por su cuenta (localStorage, clave diaria desde "v3") no
+  // repetir la sincronización real contra la API más de una vez por día — así un partido que se
+  // confirma a mitad de mes sí se termina agendando solo, sin golpear la API en cada apertura.
   // Antes esto estaba deshabilitado ("freeze mode") por una versión vieja de syncMonthlyMatches
-  // que inventaba partidos falsos cuando la API de ESPN fallaba — ver el comentario "v2" en
+  // que inventaba partidos falsos cuando la API de ESPN fallaba — ver el comentario "v2"/"v3" en
   // matchScheduler.ts: esa causa ya se corrigió (si no hay partidos reales, la lista vuelve
   // vacía en vez de inventar rivales).
   useEffect(() => {
