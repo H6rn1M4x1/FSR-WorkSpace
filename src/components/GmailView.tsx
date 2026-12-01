@@ -8,6 +8,7 @@ import {
   Send as SendIcon,
   RefreshCw,
   ChevronLeft,
+  ChevronRight,
   Loader2,
   Search,
   Menu,
@@ -45,7 +46,9 @@ import {
   modifyGmailMessage,
   trashGmailMessage,
   sendGmailMessage,
+  searchGmailContacts,
   GmailApiError,
+  type GmailContact,
 } from "../lib/gmailService";
 import type {
   DetailedPayment,
@@ -79,11 +82,6 @@ interface GmailViewProps {
 // falle el envío sin explicación.
 const MAX_ATTACHMENTS_BYTES = 18 * 1024 * 1024;
 
-interface GmailContact {
-  name: string;
-  email: string;
-}
-
 // Un ítem elegible para "Adjuntar de la app" — cualquier sección produce esta misma forma, así el
 // picker y el buscador no necesitan saber nada de cada tipo de dato en particular.
 interface AttachableItem {
@@ -113,6 +111,21 @@ function monthOf(dateStr: string): string {
 
 function currentMonth(): string {
   return monthOf(new Date().toISOString());
+}
+
+// Mismo arreglo de nombres que ya usa MonthlyExamScheduler.tsx, acá copiado (no exportado desde
+// allá) para el stepper de mes del picker de "Adjuntar de la app".
+const MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+
+function monthLabel(yyyyMm: string): string {
+  const [y, m] = yyyyMm.split("-").map(Number);
+  return `${MESES[(m || 1) - 1]} ${y}`;
+}
+
+function shiftMonth(yyyyMm: string, delta: number): string {
+  const [y, m] = yyyyMm.split("-").map(Number);
+  const d = new Date(y, (m || 1) - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
 interface AttachCategory {
@@ -260,6 +273,7 @@ function RecipientInput({
   contacts,
   darkMode,
   accessToken,
+  selfEmail,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -267,6 +281,7 @@ function RecipientInput({
   contacts: GmailContact[];
   darkMode: boolean;
   accessToken: string | null;
+  selfEmail?: string;
 }) {
   const [focused, setFocused] = useState(false);
   const [liveContacts, setLiveContacts] = useState<GmailContact[]>([]);
@@ -274,20 +289,22 @@ function RecipientInput({
 
   // "contacts" (prop) solo cubre lo que ya está cargado en la sesión actual (la página de la
   // bandeja que se esté viendo) — alguien con quien se habló hace tiempo, o que no aparece ahí,
-  // nunca salía como sugerencia. Buscar en el propio Gmail (debounced, para no pegarle a la API en
-  // cada tecla) encuentra a esa persona en todo el historial real, no solo en lo ya cargado.
+  // nunca salía como sugerencia. searchGmailContacts busca en el propio Gmail (debounced, para no
+  // pegarle a la API en cada tecla) y mira From Y To de cada resultado — mirar solo From (como
+  // hacía una versión anterior de este fix) se perdía justo el caso de haberle escrito VOS a esa
+  // persona, donde el remitente del mensaje sos vos, no ella.
   useEffect(() => {
     if (!accessToken || currentFragment.length < 3) {
       setLiveContacts([]);
       return;
     }
     const timer = setTimeout(() => {
-      fetchGmailMessages(accessToken, { query: currentFragment, maxResults: 8 })
-        .then(({ messages }) => setLiveContacts(messages.map((m) => ({ name: m.from, email: m.fromEmail }))))
+      searchGmailContacts(accessToken, currentFragment, selfEmail)
+        .then(setLiveContacts)
         .catch(() => setLiveContacts([]));
     }, 350);
     return () => clearTimeout(timer);
-  }, [accessToken, currentFragment]);
+  }, [accessToken, currentFragment, selfEmail]);
 
   const mergedContacts = useMemo(() => {
     const map = new Map<string, GmailContact>();
@@ -1280,6 +1297,7 @@ export default function GmailView({
               contacts={knownContacts}
               darkMode={darkMode}
               accessToken={accessToken}
+              selfEmail={userEmail}
             />
             {!showCcBcc ? (
               <button type="button" onClick={() => setShowCcBcc(true)} className="text-[11px] font-bold text-primary cursor-pointer">
@@ -1294,6 +1312,7 @@ export default function GmailView({
                   contacts={knownContacts}
                   darkMode={darkMode}
                   accessToken={accessToken}
+                  selfEmail={userEmail}
                 />
                 <RecipientInput
                   value={composeState.bcc}
@@ -1302,6 +1321,7 @@ export default function GmailView({
                   contacts={knownContacts}
                   darkMode={darkMode}
                   accessToken={accessToken}
+                  selfEmail={userEmail}
                 />
               </>
             )}
@@ -1399,8 +1419,8 @@ export default function GmailView({
               </button>
             ))}
           </div>
-          <div className="px-5 pt-3 shrink-0 flex items-center gap-2">
-            <div className="flex-1 relative min-w-0">
+          <div className="px-5 pt-3 shrink-0 space-y-2">
+            <div className="relative">
               <Search className="w-3.5 h-3.5 absolute left-8 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500 pointer-events-none" />
               <input
                 value={attachSearch}
@@ -1410,23 +1430,34 @@ export default function GmailView({
               />
             </div>
             {!!activeAttachCategory?.items.some((it) => it.date) && (
-              <>
-                <input
-                  type="month"
-                  value={attachMonth}
-                  onChange={(e) => setAttachMonth(e.target.value)}
-                  className={`${INPUT_CLS(darkMode)} w-auto shrink-0`}
-                />
+              <div className="flex items-center justify-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setAttachMonth((m) => shiftMonth(m || currentMonth(), -1))}
+                  className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-500 dark:text-zinc-400 cursor-pointer transition-colors"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-xs font-extrabold min-w-[110px] text-center">
+                  {attachMonth ? monthLabel(attachMonth) : "Todos los meses"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAttachMonth((m) => shiftMonth(m || currentMonth(), 1))}
+                  className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-500 dark:text-zinc-400 cursor-pointer transition-colors"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
                 {attachMonth && (
                   <button
                     type="button"
                     onClick={() => setAttachMonth("")}
-                    className="px-2.5 py-2 rounded-xl text-[11px] font-bold text-primary hover:bg-primary/10 cursor-pointer transition-colors shrink-0"
+                    className="ml-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-primary hover:bg-primary/10 cursor-pointer transition-colors shrink-0"
                   >
-                    Todos
+                    Ver todos
                   </button>
                 )}
-              </>
+              </div>
             )}
           </div>
           <div className="flex-1 overflow-y-auto p-2.5 space-y-0.5">

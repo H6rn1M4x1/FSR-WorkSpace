@@ -186,6 +186,53 @@ export async function fetchGmailMessageFull(accessToken: string, messageId: stri
   };
 }
 
+export interface GmailContact {
+  name: string;
+  email: string;
+}
+
+// Autocompletar destinatarios (GmailView.tsx): busca mensajes que mencionen el fragmento tipeado
+// (Gmail decide en qué campo calzó — remitente, destinatario, asunto, cuerpo) y junta tanto el
+// remitente COMO el/los destinatario(s) de cada resultado como candidatos. Mirar solo el
+// remitente (como hacía una versión anterior de esto) se perdía justo el caso más común al
+// buscar a alguien con quien ya se habló: si el mensaje encontrado es uno que el usuario le
+// ESCRIBIÓ a esa persona, el remitente de ese mensaje es el usuario mismo, no ella.
+export async function searchGmailContacts(
+  accessToken: string,
+  query: string,
+  selfEmail: string | undefined,
+  maxResults = 8
+): Promise<GmailContact[]> {
+  const listParams = new URLSearchParams({ q: query, maxResults: String(maxResults) });
+  const listData = await gmailFetch(accessToken, `/messages?${listParams}`, "No se pudo buscar contactos.");
+  const refs: { id: string }[] = listData.messages || [];
+  if (refs.length === 0) return [];
+
+  const metaParams = "format=metadata&metadataHeaders=From&metadataHeaders=To";
+  const perMessage = await Promise.all(
+    refs.map(async (ref) => {
+      const msg = await gmailFetch(accessToken, `/messages/${ref.id}?${metaParams}`, "No se pudo leer un mensaje de Gmail.");
+      const headers: GmailHeader[] | undefined = msg.payload?.headers;
+      const from = parseFromHeader(findHeader(headers, "From"));
+      const toRaw = findHeader(headers, "To");
+      // División simple por coma: alcanza para esto (encontrar candidatos, no para armar
+      // destinatarios reales de un envío), sin la complejidad de respetar comas dentro de un
+      // nombre entre comillas que sí hace falta en GmailView.tsx para "Responder a todos".
+      const toEntries = toRaw ? toRaw.split(",").map((s) => parseFromHeader(s.trim())) : [];
+      return [from, ...toEntries];
+    })
+  );
+
+  const selfLower = selfEmail?.toLowerCase();
+  const map = new Map<string, GmailContact>();
+  for (const entry of perMessage.flat()) {
+    const emailLower = entry.email.toLowerCase();
+    if (!entry.email || emailLower === selfLower) continue;
+    map.set(emailLower, { name: entry.name, email: entry.email });
+  }
+  return Array.from(map.values());
+}
+
 // Cambia labels de un mensaje — mismo endpoint para marcar leído/no leído (UNREAD), destacar
 // (STARRED) y archivar (sacarle INBOX): son todas la misma operación modify con distintos ids.
 export async function modifyGmailMessage(
