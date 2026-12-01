@@ -1638,12 +1638,15 @@ export default function App() {
   // Si el refresco silencioso de Google volvió con "interaction_required" (necesita elegir
   // cuenta o volver a dar consentimiento a mano), supabase.ts ya limpió la URL rota y bloqueó
   // los reintentos automáticos — acá solo se avisa una vez, en vez de que Drive deje de andar
-  // sin ninguna explicación.
+  // sin ninguna explicación. "info" en vez de "error": pasa en PC, Android y navegador por igual
+  // (vencimiento normal del refresh token de Google cada ~7 días mientras la app de Google Cloud
+  // no esté verificada/publicada, no una falla real de esta app), así que no amerita el color
+  // rojo ni el sonido de error — es un aviso de "hace falta un toque tuyo", no una alarma.
   useEffect(() => {
     if (consumeGoogleReauthNotice()) {
       showToast(
         "Tu acceso a Google Drive expiró. Reconectá tu cuenta desde Configuración para seguir sincronizando.",
-        "error"
+        "info"
       );
     }
   }, []);
