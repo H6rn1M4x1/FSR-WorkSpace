@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, useDragControls } from "motion/react";
 import {
   Mail,
   Inbox,
@@ -536,7 +536,13 @@ function MessageRow({
     <div
       onClick={onOpen}
       className={`group relative flex items-start gap-2 px-3 py-2.5 cursor-pointer transition-colors ${
-        isSelected ? "bg-primary/10" : "hover:bg-slate-50 dark:hover:bg-zinc-800/50"
+        isMobile ? "rounded-2xl border border-zinc-200 dark:border-zinc-800" : ""
+      } ${
+        isSelected
+          ? "bg-primary/10"
+          : isMobile
+            ? "bg-white dark:bg-black/85 hover:bg-zinc-50 dark:hover:bg-zinc-900"
+            : "hover:bg-slate-50 dark:hover:bg-zinc-800/50"
       }`}
     >
       <button
@@ -1292,7 +1298,9 @@ export default function GmailView({
   );
 
   const header = (
-    <div className={`flex items-center gap-2 mb-3 pb-3 border-b ${darkMode ? "border-zinc-800/60" : "border-zinc-200/60"}`}>
+    // pt-2 extra en mobile: el p-2.5 del card contenedor (OUTER_GLASS) no alcanza para despegar
+    // esta fila del borde redondeado grande (rounded-[2rem]) de esa esquina — quedaban pegados.
+    <div className={`flex items-center gap-2 mb-3 pb-3 border-b ${isMobile ? "pt-2" : ""} ${darkMode ? "border-zinc-800/60" : "border-zinc-200/60"}`}>
       {isMobile && (
         <button
           type="button"
@@ -1351,6 +1359,43 @@ export default function GmailView({
         </div>
       ) : messages.length === 0 ? (
         <div className="py-16 text-center text-sm text-slate-400 dark:text-zinc-500">No hay mensajes acá.</div>
+      ) : isMobile ? (
+        // Hasta 5 correos a la vista, el resto con scroll propio sin barra visible y el mismo
+        // degradé de aparición/desaparición que ya usan otras listas de la app (AnimatedList).
+        <div className="px-0.5">
+          <AnimatedList
+            items={messages}
+            showGradients={true}
+            enableArrowNavigation={false}
+            displayScrollbar={false}
+            className="max-h-[420px]"
+            style={{ "--gradient-color": darkMode ? "#18181b" : "#ffffff" } as React.CSSProperties}
+            renderItem={(m) => (
+              <MessageRow
+                message={m}
+                isSelected={selectedId === m.id}
+                isMobile={isMobile}
+                canArchive={canArchiveMessage(m)}
+                canDelete={canDeleteMessage(m)}
+                onOpen={() => openMessage(m.id)}
+                onToggleStar={() => toggleStar(m)}
+                onArchive={() => archiveMessage(m.id)}
+                onDelete={() => deleteMessage(m.id)}
+              />
+            )}
+          />
+          {nextPageToken && (
+            <button
+              type="button"
+              onClick={() => accessToken && loadMessages(activeFolder, accessToken, searchQuery, nextPageToken)}
+              disabled={isLoadingMore}
+              className="w-full py-2.5 text-xs font-bold text-primary hover:bg-primary/10 transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
+            >
+              {isLoadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Cargar más
+            </button>
+          )}
+        </div>
       ) : (
         <div className={`divide-y ${darkMode ? "divide-zinc-800/70" : "divide-slate-100"}`}>
           {messages.map((m) => (
@@ -1412,6 +1457,7 @@ export default function GmailView({
   // siempre montado, y es AnimatePresence quien recién desmonta el contenido después de que la
   // transición de salida termina — antes, al pasar composeState a null, el modal desaparecía de
   // golpe sin animar el cierre.
+  const composeDragControls = useDragControls();
   const composeModal = createPortal(
     <AnimatePresence>
       {composeState && (
@@ -1429,10 +1475,32 @@ export default function GmailView({
             exit={isMobile ? { opacity: 0, y: "100%" } : { opacity: 0, y: 24, scale: 0.97 }}
             transition={{ duration: 0.25, ease: "easeOut" }}
             onClick={(e) => e.stopPropagation()}
+            // En mobile, además de tocar afuera, se puede cerrar arrastrando la hoja hacia abajo
+            // desde el agarre (ver más abajo) — dragListener={false} + dragControls: solo ESE
+            // agarre puede iniciar el arrastre, nunca un touch cualquiera sobre el resto de la
+            // hoja (si no, cualquier scroll interno del formulario se interpretaría como un intento
+            // de cerrar). dragElastic en 0 para arriba (no se puede "abrir de más") y en 1 para
+            // abajo (sigue el dedo 1 a 1, sin resistencia, como cualquier hoja inferior real).
+            drag={isMobile ? "y" : false}
+            dragListener={false}
+            dragControls={composeDragControls}
+            dragConstraints={{ top: 0, bottom: 0 }}
+            dragElastic={{ top: 0, bottom: 1 }}
+            onDragEnd={(_e, info) => {
+              if (info.offset.y > 120 || info.velocity.y > 500) setComposeState(null);
+            }}
             className={`w-full sm:max-w-xl max-h-[92vh] sm:max-h-[85vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border force-solid-bg ${
               darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
             }`}
           >
+          {isMobile && (
+            <div
+              onPointerDown={(e) => composeDragControls.start(e)}
+              className="flex justify-center pt-2.5 pb-1 cursor-grab active:cursor-grabbing shrink-0 touch-none"
+            >
+              <div className={`w-10 h-1.5 rounded-full ${darkMode ? "bg-zinc-700" : "bg-slate-300"}`} />
+            </div>
+          )}
           <div className={`flex items-center justify-between px-4 sm:px-6 py-4 border-b shrink-0 ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
             <h3 className="font-extrabold text-sm">
               {composeState.mode === "new" ? "Mensaje nuevo" : composeState.mode === "forward" ? "Reenviar" : "Responder"}
@@ -1450,20 +1518,29 @@ export default function GmailView({
             )}
           </div>
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-2.5">
-            <RecipientInput
-              value={composeState.to}
-              onChange={(to) => setComposeState({ ...composeState, to })}
-              placeholder="Para"
-              contacts={knownContacts}
-              darkMode={darkMode}
-              accessToken={accessToken}
-              selfEmail={userEmail}
-            />
-            {!showCcBcc ? (
-              <button type="button" onClick={() => setShowCcBcc(true)} className="text-[11px] font-bold text-primary cursor-pointer">
-                + Cc/Cco
-              </button>
-            ) : (
+            <div className="flex items-center gap-2">
+              <div className="flex-1 min-w-0">
+                <RecipientInput
+                  value={composeState.to}
+                  onChange={(to) => setComposeState({ ...composeState, to })}
+                  placeholder="Para"
+                  contacts={knownContacts}
+                  darkMode={darkMode}
+                  accessToken={accessToken}
+                  selfEmail={userEmail}
+                />
+              </div>
+              {!showCcBcc && (
+                <button
+                  type="button"
+                  onClick={() => setShowCcBcc(true)}
+                  className="shrink-0 px-2 text-[11px] font-bold text-primary cursor-pointer whitespace-nowrap"
+                >
+                  + Cc/Cco
+                </button>
+              )}
+            </div>
+            {showCcBcc && (
               <>
                 <RecipientInput
                   value={composeState.cc}
@@ -1544,6 +1621,7 @@ export default function GmailView({
   // Agenda Central Integrada de Inicio (HomeView.tsx) — calendario a la izquierda, agenda del día
   // elegido a la derecha — con un único título para el conjunto ("Selector de Fechas e Información
   // a Compartir" en vez de los dos títulos originales) y las categorías de siempre como filtro.
+  const attachDragControls = useDragControls();
   const attachAppPickerModal = createPortal(
     <AnimatePresence>
       {attachAppPickerOpen && (
@@ -1561,10 +1639,29 @@ export default function GmailView({
             exit={isMobile ? { opacity: 0, y: "100%" } : { opacity: 0, y: 16, scale: 0.97 }}
             transition={{ duration: 0.25, ease: "easeOut" }}
             onClick={(e) => e.stopPropagation()}
+            // Mismo agarre-para-arrastrar que composeModal: solo el grip de abajo puede iniciar
+            // el gesto (dragListener={false}), así que el calendario y la lista de la derecha
+            // siguen scrolleando/tocándose normal.
+            drag={isMobile ? "y" : false}
+            dragListener={false}
+            dragControls={attachDragControls}
+            dragConstraints={{ top: 0, bottom: 0 }}
+            dragElastic={{ top: 0, bottom: 1 }}
+            onDragEnd={(_e, info) => {
+              if (info.offset.y > 120 || info.velocity.y > 500) setAttachAppPickerOpen(false);
+            }}
             className={`w-full sm:max-w-5xl max-h-[90vh] sm:max-h-[85vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border force-solid-bg ${
               darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
             }`}
           >
+          {isMobile && (
+            <div
+              onPointerDown={(e) => attachDragControls.start(e)}
+              className="flex justify-center pt-2.5 pb-1 cursor-grab active:cursor-grabbing shrink-0 touch-none"
+            >
+              <div className={`w-10 h-1.5 rounded-full ${darkMode ? "bg-zinc-700" : "bg-slate-300"}`} />
+            </div>
+          )}
           <div className={`flex items-center justify-between px-5 py-4 border-b shrink-0 ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
             <h3 className="font-extrabold text-sm flex items-center gap-2">
               <Calendar className="w-4 h-4 text-primary" /> Selector de Fechas e Información a Compartir
@@ -1783,7 +1880,7 @@ export default function GmailView({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="fixed inset-0 z-[90] bg-black/50 backdrop-blur-sm"
+              className="fixed inset-0 z-[150] bg-black/50 backdrop-blur-sm"
               onClick={() => setSidebarDrawerOpen(false)}
             />
             <motion.div
@@ -1792,7 +1889,9 @@ export default function GmailView({
               animate={{ x: 0 }}
               exit={{ x: "-110%" }}
               transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.8 }}
-              className={`fixed left-3 top-16 bottom-20 z-[91] w-[72vw] max-w-[280px] rounded-3xl border p-4 overflow-y-auto shadow-2xl force-solid-bg ${
+              // top-3/bottom-3 (en vez de top-16/bottom-20): debe tapar la barra superior e
+              // inferior globales de navegación (TopNavbar), no dejarlas asomar por fuera.
+              className={`fixed left-3 top-3 bottom-3 z-[151] w-[72vw] max-w-[280px] rounded-3xl border p-4 overflow-y-auto shadow-2xl force-solid-bg ${
                 darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
               }`}
             >
