@@ -284,13 +284,28 @@ export interface GmailMessageSummary {
   date: string;
   snippet: string;
   isUnread: boolean;
+  isStarred: boolean;
+  labelIds: string[];
 }
 
 // Mensaje completo (format=full), para cuando el usuario abre uno puntual a leer.
 export interface GmailMessageFull extends GmailMessageSummary {
   to: string;
+  cc?: string;
+  // Header "Message-ID" (con guion, no confundir con el id interno de Gmail) del mensaje original —
+  // lo necesita sendGmailMessage para armar los headers In-Reply-To/References de una respuesta,
+  // así el mensaje nuevo se engancha al mismo hilo también en otros clientes de correo (no solo en
+  // Gmail, que ya threadea por threadId igual).
+  messageIdHeader?: string;
   bodyHtml?: string;
   bodyText?: string;
+}
+
+// Etiqueta de Gmail (carpeta de sistema, categoría, o etiqueta propia del usuario) — users.labels.list.
+export interface GmailLabel {
+  id: string;
+  name: string;
+  type: "system" | "user";
 }
 
 export interface AppNotification {

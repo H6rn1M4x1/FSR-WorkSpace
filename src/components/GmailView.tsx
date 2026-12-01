@@ -1,32 +1,95 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Mail, Inbox, Star, Send as SendIcon, RefreshCw, ChevronLeft, Loader2 } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { motion, AnimatePresence } from "motion/react";
+import {
+  Mail,
+  Inbox,
+  Star,
+  Send as SendIcon,
+  RefreshCw,
+  ChevronLeft,
+  Loader2,
+  Search,
+  Menu,
+  X,
+  SquarePen,
+  Reply,
+  ReplyAll,
+  Forward,
+  Archive,
+  Trash2,
+  AlertTriangle,
+  Users,
+  Megaphone,
+  Bell,
+  MessagesSquare,
+  Tag,
+  Flag,
+  MailOpen,
+} from "lucide-react";
 import { getAccessToken, initAuth, triggerSilentReauth } from "../lib/supabase";
-import { fetchGmailMessages, fetchGmailMessageFull, GmailApiError } from "../lib/gmailService";
-import type { GmailMessageFull, GmailMessageSummary } from "../types";
+import {
+  fetchGmailMessages,
+  fetchGmailMessageFull,
+  fetchGmailLabels,
+  modifyGmailMessage,
+  trashGmailMessage,
+  sendGmailMessage,
+  GmailApiError,
+} from "../lib/gmailService";
+import type { GmailLabel, GmailMessageFull, GmailMessageSummary } from "../types";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { RichTextEditor } from "./RichTextEditor";
+import { useToast } from "../context/ToastContext";
 
 interface GmailViewProps {
   darkMode: boolean;
+  userEmail?: string;
 }
 
-// Mismos helpers de estilo que EventsView.tsx (otro sub-tab de "Notas") para que esta sección se
-// sienta parte del mismo conjunto en vez de un agregado con su propio criterio visual.
-const SECTION_CARD = (darkMode: boolean) =>
-  `rounded-3xl border flex flex-col shadow-xs ${
-    darkMode ? "bg-zinc-900 border-zinc-800 text-white shadow-lg" : "bg-white border-zinc-200 text-zinc-800 shadow-sm"
-  }`;
-const PICK_BTN = (active: boolean) =>
-  `flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] font-bold text-left cursor-pointer transition-all shrink-0 ${
-    active
-      ? "bg-primary/10 border-primary text-primary"
-      : "bg-slate-50 dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300"
+interface FolderEntry {
+  id: string;
+  name: string;
+  icon: typeof Inbox;
+  labelIds: string[];
+}
+
+const SYSTEM_FOLDERS: FolderEntry[] = [
+  { id: "inbox", name: "Recibidos", icon: Inbox, labelIds: ["INBOX", "CATEGORY_PERSONAL"] },
+  { id: "starred", name: "Destacados", icon: Star, labelIds: ["STARRED"] },
+  { id: "important", name: "Importantes", icon: Flag, labelIds: ["IMPORTANT"] },
+  { id: "sent", name: "Enviados", icon: SendIcon, labelIds: ["SENT"] },
+  { id: "spam", name: "Spam", icon: AlertTriangle, labelIds: ["SPAM"] },
+  { id: "trash", name: "Papelera", icon: Trash2, labelIds: ["TRASH"] },
+];
+
+const CATEGORY_FOLDERS: FolderEntry[] = [
+  { id: "social", name: "Social", icon: Users, labelIds: ["INBOX", "CATEGORY_SOCIAL"] },
+  { id: "promotions", name: "Promociones", icon: Megaphone, labelIds: ["INBOX", "CATEGORY_PROMOTIONS"] },
+  { id: "updates", name: "Actualizaciones", icon: Bell, labelIds: ["INBOX", "CATEGORY_UPDATES"] },
+  { id: "forums", name: "Foros", icon: MessagesSquare, labelIds: ["INBOX", "CATEGORY_FORUMS"] },
+];
+
+// Mismo mecanismo que .force-solid-bg (index.css): un bloque "englobe" traslúcido (glass, vía la
+// regla automática que ya intercepta bg-white/bg-zinc-900 en toda la app) conteniendo sub-bloques
+// sólidos (PANEL, con force-solid-bg) — pedido explícito de diseño, no inventa un mecanismo nuevo.
+const OUTER_GLASS = (darkMode: boolean) =>
+  `rounded-[2rem] border p-2.5 sm:p-3.5 ${darkMode ? "bg-zinc-900 border-zinc-800/60" : "bg-white border-zinc-200/60"}`;
+
+const PANEL = (darkMode: boolean) =>
+  `rounded-3xl border flex flex-col force-solid-bg ${
+    darkMode ? "bg-zinc-900 border-zinc-800 text-white" : "bg-white border-zinc-200 text-zinc-800"
   }`;
 
-const LABELS: { id: string; label: string; icon: typeof Inbox }[] = [
-  { id: "INBOX", label: "Recibidos", icon: Inbox },
-  { id: "STARRED", label: "Destacados", icon: Star },
-  { id: "SENT", label: "Enviados", icon: SendIcon },
-];
+const SIDEBAR_ROW = (active: boolean) =>
+  `w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-left cursor-pointer transition-all ${
+    active ? "bg-primary/10 text-primary" : "text-zinc-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800/70"
+  }`;
+
+const INPUT_CLS = (darkMode: boolean) =>
+  `w-full px-3 py-2 rounded-xl text-xs font-medium force-solid-input-bg border focus:outline-none focus:ring-1 focus:ring-primary ${
+    darkMode ? "bg-zinc-950 border-zinc-800 text-zinc-100" : "bg-slate-50 border-slate-200 text-zinc-800"
+  }`;
 
 // En la lista se ve la hora si llegó hoy (lo más útil ahí es "¿cuánto hace?"), y la fecha corta
 // para cualquier otro día — mismo criterio que usa Gmail/la mayoría de los clientes de mail.
@@ -44,6 +107,62 @@ function formatFullDate(raw: string): string {
   const d = new Date(raw);
   if (isNaN(d.getTime())) return raw;
   return d.toLocaleString("es-AR", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// Divide una lista de direcciones tipo header ("To"/"Cc" crudo) respetando comas DENTRO de un
+// nombre entre comillas (ej. `"Pérez, Juan" <juan@x.com>, otro@x.com`) — una división ingenua por
+// coma rompería ese caso.
+function splitAddressList(raw: string): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function extractEmail(raw: string): string {
+  const m = raw.match(/<(.+)>\s*$/);
+  return (m ? m[1] : raw).trim().toLowerCase();
+}
+
+// "Responder a todos": arma el Cc combinando el To+Cc originales, sacando el remitente original
+// (que ya va en el To de la respuesta) y, si se conoce, la propia dirección del usuario.
+function buildReplyAllCc(original: GmailMessageFull, selfEmail?: string): string {
+  const combined = [...splitAddressList(original.to), ...splitAddressList(original.cc || "")];
+  const selfLower = selfEmail?.toLowerCase();
+  const senderLower = original.fromEmail.toLowerCase();
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const entry of combined) {
+    const email = extractEmail(entry);
+    if (!email || email === selfLower || email === senderLower || seen.has(email)) continue;
+    seen.add(email);
+    result.push(entry);
+  }
+  return result.join(", ");
+}
+
+function buildQuotedBody(original: GmailMessageFull): string {
+  const headerLine = `El ${escapeHtml(formatFullDate(original.date))}, ${escapeHtml(original.from)} &lt;${escapeHtml(original.fromEmail)}&gt; escribió:`;
+  const content = original.bodyHtml || `<div>${escapeHtml(original.bodyText || "").replace(/\n/g, "<br>")}</div>`;
+  return `<br><br><div style="border-left:2px solid #999;margin-left:4px;padding-left:12px;color:#888">${headerLine}<br>${content}</div>`;
+}
+
+type ComposeMode = "new" | "reply" | "replyAll" | "forward";
+interface ComposeState {
+  mode: ComposeMode;
+  to: string;
+  cc: string;
+  bcc: string;
+  subject: string;
+  body: string;
+  threadId?: string;
+  inReplyTo?: string;
+  references?: string;
 }
 
 // El cuerpo html de un mensaje es contenido ajeno sin confiar — se renderiza adentro de un
@@ -68,6 +187,7 @@ function GmailMessageBody({ html, text, darkMode }: { html?: string; text?: stri
       body { margin: 0; padding: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; word-wrap: break-word; overflow-wrap: break-word; color: ${darkMode ? "#e4e4e7" : "#1f2937"}; background: transparent; }
       img { max-width: 100%; height: auto; }
       a { color: ${darkMode ? "#a5b4fc" : "#4f46e5"}; }
+      blockquote { margin-left: 8px; }
     </style></head><body>${html}</body></html>`;
     return (
       <iframe
@@ -89,55 +209,156 @@ function GmailMessageBody({ html, text, darkMode }: { html?: string; text?: stri
   );
 }
 
-function MessageListItem({
-  message,
-  isSelected,
+function RowActionButton({
   onClick,
-  darkMode,
+  title,
+  danger,
+  Icon,
 }: {
-  message: GmailMessageSummary;
-  isSelected: boolean;
-  onClick: () => void;
-  darkMode: boolean;
+  onClick: (e: React.MouseEvent) => void;
+  title: string;
+  danger?: boolean;
+  Icon: typeof Archive;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`w-full text-left p-3 rounded-2xl border transition-all cursor-pointer ${
-        isSelected
-          ? "bg-primary/10 border-primary"
-          : darkMode
-            ? "bg-zinc-950 border-zinc-800/80 hover:bg-zinc-800/60"
-            : "bg-slate-50 border-slate-100 hover:bg-slate-100"
+      title={title}
+      className={`p-1 rounded-lg cursor-pointer transition-colors ${
+        danger
+          ? "text-slate-400 dark:text-zinc-500 hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/15"
+          : "text-slate-400 dark:text-zinc-500 hover:text-primary hover:bg-primary/10"
       }`}
     >
-      <div className="flex items-center justify-between gap-2 mb-1">
-        <span className={`flex items-center gap-1.5 min-w-0 text-xs truncate ${message.isUnread ? "font-extrabold" : "font-semibold text-zinc-600 dark:text-zinc-300"}`}>
-          {message.isUnread && <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />}
-          <span className="truncate">{message.from}</span>
-        </span>
-        <span className="text-[10px] text-slate-400 dark:text-zinc-500 shrink-0 font-semibold">
-          {formatListDate(message.date)}
-        </span>
-      </div>
-      <p className={`text-xs truncate mb-0.5 ${message.isUnread ? "font-bold" : "font-medium text-zinc-600 dark:text-zinc-300"}`}>
-        {message.subject}
-      </p>
-      <p className="text-[11px] text-slate-400 dark:text-zinc-500 truncate">{message.snippet}</p>
+      <Icon className="w-3.5 h-3.5" />
     </button>
   );
 }
 
-function MessageReader({
+function MessageRow({
   message,
-  isLoading,
+  isSelected,
+  isMobile,
+  canArchive,
+  canDelete,
+  onOpen,
+  onToggleStar,
+  onArchive,
+  onDelete,
+}: {
+  message: GmailMessageSummary;
+  isSelected: boolean;
+  isMobile: boolean;
+  canArchive: boolean;
+  canDelete: boolean;
+  onOpen: () => void;
+  onToggleStar: () => void;
+  onArchive: () => void;
+  onDelete: () => void;
+}) {
+  const actions = (
+    <>
+      {canArchive && <RowActionButton onClick={(e) => { e.stopPropagation(); onArchive(); }} title="Archivar" Icon={Archive} />}
+      {canDelete && <RowActionButton onClick={(e) => { e.stopPropagation(); onDelete(); }} title="Eliminar" danger Icon={Trash2} />}
+    </>
+  );
+
+  return (
+    <div
+      onClick={onOpen}
+      className={`group relative flex items-start gap-2 px-3 py-2.5 cursor-pointer transition-colors ${
+        isSelected ? "bg-primary/10" : "hover:bg-slate-50 dark:hover:bg-zinc-800/50"
+      }`}
+    >
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); onToggleStar(); }}
+        className="shrink-0 mt-0.5 p-0.5 cursor-pointer"
+        title={message.isStarred ? "Quitar destacado" : "Destacar"}
+      >
+        <Star className={`w-4 h-4 ${message.isStarred ? "fill-current text-primary" : "text-slate-300 dark:text-zinc-600"}`} />
+      </button>
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className={`flex items-center gap-1.5 min-w-0 text-xs truncate ${
+              message.isUnread ? "font-extrabold" : "font-semibold text-zinc-600 dark:text-zinc-300"
+            }`}
+          >
+            {message.isUnread && <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />}
+            <span className="truncate">{message.from}</span>
+          </span>
+          <span className={`text-[10px] text-slate-400 dark:text-zinc-500 shrink-0 font-semibold ${!isMobile ? "group-hover:hidden" : ""}`}>
+            {formatListDate(message.date)}
+          </span>
+          {!isMobile && (canArchive || canDelete) && <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">{actions}</div>}
+        </div>
+        <p className={`text-xs truncate mb-0.5 ${message.isUnread ? "font-bold" : "font-medium text-zinc-600 dark:text-zinc-300"}`}>
+          {message.subject}
+        </p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[11px] text-slate-400 dark:text-zinc-500 truncate">{message.snippet}</p>
+          {isMobile && (canArchive || canDelete) && <div className="flex items-center gap-0.5 shrink-0">{actions}</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ReaderActionBar({
+  canArchive,
+  canDelete,
+  onReply,
+  onReplyAll,
+  onForward,
+  onArchive,
+  onDelete,
+  onMarkUnread,
   darkMode,
 }: {
-  message: GmailMessageFull | null;
-  isLoading: boolean;
+  canArchive: boolean;
+  canDelete: boolean;
+  onReply: () => void;
+  onReplyAll: () => void;
+  onForward: () => void;
+  onArchive: () => void;
+  onDelete: () => void;
+  onMarkUnread: () => void;
   darkMode: boolean;
 }) {
+  return (
+    <div className={`flex items-center flex-wrap gap-1.5 pb-3 mb-3 border-b ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
+      <button
+        type="button"
+        onClick={onReply}
+        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer transition-all"
+      >
+        <Reply className="w-3.5 h-3.5" /> Responder
+      </button>
+      <button
+        type="button"
+        onClick={onReplyAll}
+        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer transition-all"
+      >
+        <ReplyAll className="w-3.5 h-3.5" /> A todos
+      </button>
+      <button
+        type="button"
+        onClick={onForward}
+        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer transition-all"
+      >
+        <Forward className="w-3.5 h-3.5" /> Reenviar
+      </button>
+      <div className="flex-1" />
+      <RowActionButton onClick={onMarkUnread} title="Marcar como no leído" Icon={MailOpen} />
+      {canArchive && <RowActionButton onClick={onArchive} title="Archivar" Icon={Archive} />}
+      {canDelete && <RowActionButton onClick={onDelete} title="Eliminar" danger Icon={Trash2} />}
+    </div>
+  );
+}
+
+function MessageReader({ message, isLoading, darkMode }: { message: GmailMessageFull | null; isLoading: boolean; darkMode: boolean }) {
   if (isLoading) {
     return (
       <div className="flex-1 flex items-center justify-center py-16 text-slate-400 dark:text-zinc-500">
@@ -161,20 +382,24 @@ function MessageReader({
           <span className="text-slate-400 dark:text-zinc-500">&lt;{message.fromEmail}&gt;</span>
         </p>
         {message.to && <p className="truncate">Para: {message.to}</p>}
+        {message.cc && <p className="truncate">Cc: {message.cc}</p>}
         <p>{formatFullDate(message.date)}</p>
       </div>
-      <div className={`border-t pt-4 ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
-        <GmailMessageBody html={message.bodyHtml} text={message.bodyText} darkMode={darkMode} />
-      </div>
+      <GmailMessageBody html={message.bodyHtml} text={message.bodyText} darkMode={darkMode} />
     </div>
   );
 }
 
-export default function GmailView({ darkMode }: GmailViewProps) {
+export default function GmailView({ darkMode, userEmail }: GmailViewProps) {
   const isMobile = useIsMobile();
+  const { showToast } = useToast();
   const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [labels, setLabels] = useState<GmailLabel[]>([]);
 
-  const [labelId, setLabelId] = useState("INBOX");
+  const [activeFolder, setActiveFolder] = useState<FolderEntry>(SYSTEM_FOLDERS[0]);
+  const [searchDraft, setSearchDraft] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+
   const [messages, setMessages] = useState<GmailMessageSummary[]>([]);
   const [nextPageToken, setNextPageToken] = useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(false);
@@ -185,6 +410,20 @@ export default function GmailView({ darkMode }: GmailViewProps) {
   const [selectedMessage, setSelectedMessage] = useState<GmailMessageFull | null>(null);
   const [isLoadingMessage, setIsLoadingMessage] = useState(false);
   const [messageError, setMessageError] = useState<string | null>(null);
+
+  const [sidebarDrawerOpen, setSidebarDrawerOpen] = useState(false);
+  const [composeState, setComposeState] = useState<ComposeState | null>(null);
+  const [showCcBcc, setShowCcBcc] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+
+  const userLabelFolders: FolderEntry[] = useMemo(
+    () =>
+      labels
+        .filter((l) => l.type === "user")
+        .map((l) => ({ id: l.id, name: l.name, icon: Tag, labelIds: [l.id] }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [labels]
+  );
 
   // Mismo patrón que DriveFolderVisualizer.tsx: cada vista que necesita el token de Google
   // registra su propia instancia de initAuth (además de la global de App.tsx), así no depende de
@@ -198,13 +437,23 @@ export default function GmailView({ darkMode }: GmailViewProps) {
     return () => unsubscribe();
   }, []);
 
-  const loadMessages = useCallback(async (label: string, token: string, pageToken?: string) => {
+  useEffect(() => {
+    if (!accessToken) return;
+    fetchGmailLabels(accessToken)
+      .then(setLabels)
+      .catch(() => {
+        /* la lista de etiquetas es un extra sobre las carpetas fijas — si falla, el sidebar sigue andando sin la sección "Etiquetas" */
+      });
+  }, [accessToken]);
+
+  const loadMessages = useCallback(async (folder: FolderEntry, token: string, query: string, pageToken?: string) => {
     if (pageToken) setIsLoadingMore(true);
     else setIsLoading(true);
     setListError(null);
     try {
       const { messages: fetched, nextPageToken: newNextPageToken } = await fetchGmailMessages(token, {
-        labelId: label,
+        labelIds: folder.labelIds,
+        query: query || undefined,
         pageToken,
       });
       setMessages((prev) => (pageToken ? [...prev, ...fetched] : fetched));
@@ -229,9 +478,9 @@ export default function GmailView({ darkMode }: GmailViewProps) {
     if (!accessToken) return;
     setSelectedId(null);
     setSelectedMessage(null);
-    loadMessages(labelId, accessToken);
+    loadMessages(activeFolder, accessToken, searchQuery);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accessToken, labelId]);
+  }, [accessToken, activeFolder, searchQuery]);
 
   const openMessage = async (id: string) => {
     if (!accessToken) return;
@@ -242,9 +491,10 @@ export default function GmailView({ darkMode }: GmailViewProps) {
     try {
       const full = await fetchGmailMessageFull(accessToken, id);
       setSelectedMessage(full);
-      // Solo un reflejo visual local (el scope es de solo lectura, no hay forma — ni se pidió—
-      // de marcarlo como leído del lado de Gmail): no persiste a un reload ni a otro dispositivo.
       setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, isUnread: false } : m)));
+      if (full.isUnread) {
+        modifyGmailMessage(accessToken, id, { removeLabelIds: ["UNREAD"] }).catch(() => {});
+      }
     } catch (err) {
       if (err instanceof GmailApiError && err.status === 401) {
         setMessageError(
@@ -260,48 +510,274 @@ export default function GmailView({ darkMode }: GmailViewProps) {
     }
   };
 
-  const header = (
-    <div className="flex items-center justify-between gap-2 flex-wrap mb-4">
-      <h3 className="font-extrabold text-sm flex items-center gap-2 shrink-0">
-        <Mail className="w-5 h-5 text-primary" />
-        <span>Gmail</span>
-      </h3>
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-        {LABELS.map((l) => (
-          <button key={l.id} type="button" onClick={() => setLabelId(l.id)} className={PICK_BTN(labelId === l.id)}>
-            <l.icon className="w-3.5 h-3.5 shrink-0" />
-            {l.label}
+  const toggleStar = async (message: GmailMessageSummary) => {
+    if (!accessToken) return;
+    const next = !message.isStarred;
+    setMessages((prev) => prev.map((m) => (m.id === message.id ? { ...m, isStarred: next } : m)));
+    setSelectedMessage((prev) => (prev && prev.id === message.id ? { ...prev, isStarred: next } : prev));
+    try {
+      await modifyGmailMessage(accessToken, message.id, next ? { addLabelIds: ["STARRED"] } : { removeLabelIds: ["STARRED"] });
+    } catch {
+      setMessages((prev) => prev.map((m) => (m.id === message.id ? { ...m, isStarred: !next } : m)));
+      setSelectedMessage((prev) => (prev && prev.id === message.id ? { ...prev, isStarred: !next } : prev));
+      showToast("No se pudo actualizar el destacado.", "error");
+    }
+  };
+
+  const archiveMessage = async (id: string) => {
+    if (!accessToken) return;
+    try {
+      await modifyGmailMessage(accessToken, id, { removeLabelIds: ["INBOX"] });
+      setMessages((prev) => prev.filter((m) => m.id !== id));
+      if (selectedId === id) {
+        setSelectedId(null);
+        setSelectedMessage(null);
+      }
+      showToast("Mensaje archivado.", "success");
+    } catch {
+      showToast("No se pudo archivar el mensaje.", "error");
+    }
+  };
+
+  const deleteMessage = async (id: string) => {
+    if (!accessToken) return;
+    try {
+      await trashGmailMessage(accessToken, id);
+      setMessages((prev) => prev.filter((m) => m.id !== id));
+      if (selectedId === id) {
+        setSelectedId(null);
+        setSelectedMessage(null);
+      }
+      showToast("Mensaje eliminado.", "success");
+    } catch {
+      showToast("No se pudo eliminar el mensaje.", "error");
+    }
+  };
+
+  const markUnread = async (id: string) => {
+    if (!accessToken) return;
+    try {
+      await modifyGmailMessage(accessToken, id, { addLabelIds: ["UNREAD"] });
+      setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, isUnread: true } : m)));
+      setSelectedId(null);
+      setSelectedMessage(null);
+      showToast("Marcado como no leído.", "success");
+    } catch {
+      showToast("No se pudo marcar como no leído.", "error");
+    }
+  };
+
+  const openNewCompose = () => {
+    setShowCcBcc(false);
+    setComposeState({ mode: "new", to: "", cc: "", bcc: "", subject: "", body: "" });
+  };
+
+  const openReply = (all: boolean) => {
+    if (!selectedMessage) return;
+    const m = selectedMessage;
+    const subjectBase = m.subject.replace(/^\s*(re|fwd?):\s*/i, "");
+    setShowCcBcc(all);
+    setComposeState({
+      mode: all ? "replyAll" : "reply",
+      to: `${m.from} <${m.fromEmail}>`,
+      cc: all ? buildReplyAllCc(m, userEmail) : "",
+      bcc: "",
+      subject: `Re: ${subjectBase}`,
+      body: buildQuotedBody(m),
+      threadId: m.threadId,
+      inReplyTo: m.messageIdHeader,
+      references: m.messageIdHeader,
+    });
+  };
+
+  const openForward = () => {
+    if (!selectedMessage) return;
+    const m = selectedMessage;
+    const subjectBase = m.subject.replace(/^\s*(re|fwd?):\s*/i, "");
+    setShowCcBcc(false);
+    setComposeState({ mode: "forward", to: "", cc: "", bcc: "", subject: `Fwd: ${subjectBase}`, body: buildQuotedBody(m) });
+  };
+
+  const handleSend = async () => {
+    if (!accessToken || !composeState) return;
+    if (!composeState.to.trim()) {
+      showToast("Ingresá al menos un destinatario.", "error");
+      return;
+    }
+    setIsSending(true);
+    try {
+      await sendGmailMessage(accessToken, {
+        to: composeState.to,
+        cc: composeState.cc || undefined,
+        bcc: composeState.bcc || undefined,
+        subject: composeState.subject,
+        bodyHtml: composeState.body,
+        threadId: composeState.threadId,
+        inReplyTo: composeState.inReplyTo,
+        references: composeState.references,
+      });
+      showToast("Mensaje enviado.", "success");
+      setComposeState(null);
+      if (activeFolder.id === "sent") loadMessages(activeFolder, accessToken, searchQuery);
+    } catch (err) {
+      if (err instanceof GmailApiError && err.status === 401) {
+        showToast(
+          triggerSilentReauth()
+            ? "Tu sesión de Google se está renovando sola. Probá de nuevo en un instante."
+            : "Tu acceso a Gmail expiró. Reconectá tu cuenta desde Configuración.",
+          "info"
+        );
+      } else {
+        showToast("No se pudo enviar el mensaje.", "error");
+      }
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  // Por mensaje, no por carpeta: un mensaje destacado o con etiqueta propia puede o no seguir
+  // estando en la bandeja de entrada (archivar = sacarle la label INBOX), y puede o no estar ya
+  // en la papelera — mirar la carpeta activa en vez del mensaje mostraría acciones que no aplican
+  // (ej. "Archivar" en Destacados para un mensaje que ya no está en Recibidos).
+  const canArchiveMessage = (m: GmailMessageSummary | GmailMessageFull) => m.labelIds.includes("INBOX");
+  const canDeleteMessage = (m: GmailMessageSummary | GmailMessageFull) => !m.labelIds.includes("TRASH");
+
+  const renderSidebarContent = () => (
+    <div className="space-y-4">
+      <button
+        type="button"
+        onClick={() => {
+          openNewCompose();
+          setSidebarDrawerOpen(false);
+        }}
+        className="w-full flex items-center justify-center gap-2 py-2.5 rounded-full bg-primary text-white font-bold text-xs hover:bg-primary-hover transition-all cursor-pointer shadow-sm"
+      >
+        <SquarePen className="w-4 h-4" /> Redactar
+      </button>
+      <div className="space-y-0.5">
+        {SYSTEM_FOLDERS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => {
+              setActiveFolder(f);
+              setSidebarDrawerOpen(false);
+            }}
+            className={SIDEBAR_ROW(activeFolder.id === f.id)}
+          >
+            <f.icon className={`w-4 h-4 shrink-0 ${f.id === "starred" && activeFolder.id === f.id ? "fill-current" : ""}`} />
+            <span className="truncate">{f.name}</span>
           </button>
         ))}
+      </div>
+      <div>
+        <p className="px-3 mb-1 text-[10px] font-bold uppercase tracking-wide text-slate-400 dark:text-zinc-500">Categorías</p>
+        <div className="space-y-0.5">
+          {CATEGORY_FOLDERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => {
+                setActiveFolder(f);
+                setSidebarDrawerOpen(false);
+              }}
+              className={SIDEBAR_ROW(activeFolder.id === f.id)}
+            >
+              <f.icon className="w-4 h-4 shrink-0" />
+              <span className="truncate">{f.name}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {userLabelFolders.length > 0 && (
+        <div>
+          <p className="px-3 mb-1 text-[10px] font-bold uppercase tracking-wide text-slate-400 dark:text-zinc-500">Etiquetas</p>
+          <div className="space-y-0.5 max-h-48 overflow-y-auto">
+            {userLabelFolders.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => {
+                  setActiveFolder(f);
+                  setSidebarDrawerOpen(false);
+                }}
+                className={SIDEBAR_ROW(activeFolder.id === f.id)}
+              >
+                <f.icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{f.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  const header = (
+    <div className="flex items-center gap-2 mb-3">
+      {isMobile && (
         <button
           type="button"
-          onClick={() => accessToken && loadMessages(labelId, accessToken)}
-          disabled={isLoading || !accessToken}
-          className="p-1.5 rounded-lg bg-zinc-500/10 hover:bg-zinc-500/20 text-primary cursor-pointer transition-colors disabled:opacity-40 shrink-0"
-          title="Actualizar"
+          onClick={() => setSidebarDrawerOpen(true)}
+          className="p-2 rounded-xl text-zinc-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer shrink-0"
+          title="Carpetas"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+          <Menu className="w-4 h-4" />
         </button>
-      </div>
+      )}
+      <h3 className="font-extrabold text-sm flex items-center gap-2 shrink-0">
+        <Mail className="w-5 h-5 text-primary" />
+        <span className="hidden sm:inline">Gmail</span>
+      </h3>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          setSearchQuery(searchDraft.trim());
+        }}
+        className="flex-1 min-w-0 relative"
+      >
+        <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500 pointer-events-none" />
+        <input
+          value={searchDraft}
+          onChange={(e) => setSearchDraft(e.target.value)}
+          placeholder="Buscar en Gmail..."
+          className={`${INPUT_CLS(darkMode)} pl-8`}
+        />
+      </form>
+      <button
+        type="button"
+        onClick={() => accessToken && loadMessages(activeFolder, accessToken, searchQuery)}
+        disabled={isLoading || !accessToken}
+        className="p-2 rounded-xl bg-zinc-500/10 hover:bg-zinc-500/20 text-primary cursor-pointer transition-colors disabled:opacity-40 shrink-0"
+        title="Actualizar"
+      >
+        <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+      </button>
+      {!isMobile && (
+        <button
+          type="button"
+          onClick={openNewCompose}
+          disabled={!accessToken}
+          className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary-hover transition-all cursor-pointer shrink-0 disabled:opacity-40"
+        >
+          <SquarePen className="w-3.5 h-3.5" /> Redactar
+        </button>
+      )}
     </div>
   );
 
   const list = (
-    <div className="flex flex-col gap-2 min-w-0">
+    <div className="flex flex-col min-w-0">
       {isLoading ? (
         <div className="flex items-center justify-center py-16 text-slate-400 dark:text-zinc-500">
           <Loader2 className="w-5 h-5 animate-spin" />
         </div>
       ) : listError ? (
-        <div
-          className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 text-xs font-medium ${
-            darkMode ? "bg-zinc-950 border-zinc-800 text-zinc-300" : "bg-slate-50 border-slate-200 text-zinc-600"
-          }`}
-        >
+        <div className="p-3.5 m-2 rounded-2xl border flex items-center justify-between gap-3 text-xs font-medium border-slate-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300">
           <span>{listError}</span>
           <button
             type="button"
-            onClick={() => accessToken && loadMessages(labelId, accessToken)}
+            onClick={() => accessToken && loadMessages(activeFolder, accessToken, searchQuery)}
             className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-primary text-white hover:bg-primary/90 transition-all cursor-pointer shrink-0"
           >
             Reintentar
@@ -310,57 +786,214 @@ export default function GmailView({ darkMode }: GmailViewProps) {
       ) : messages.length === 0 ? (
         <div className="py-16 text-center text-sm text-slate-400 dark:text-zinc-500">No hay mensajes acá.</div>
       ) : (
-        <>
+        <div className={`divide-y ${darkMode ? "divide-zinc-800/70" : "divide-slate-100"}`}>
           {messages.map((m) => (
-            <MessageListItem key={m.id} message={m} isSelected={selectedId === m.id} onClick={() => openMessage(m.id)} darkMode={darkMode} />
+            <MessageRow
+              key={m.id}
+              message={m}
+              isSelected={selectedId === m.id}
+              isMobile={isMobile}
+              canArchive={canArchiveMessage(m)}
+              canDelete={canDeleteMessage(m)}
+              onOpen={() => openMessage(m.id)}
+              onToggleStar={() => toggleStar(m)}
+              onArchive={() => archiveMessage(m.id)}
+              onDelete={() => deleteMessage(m.id)}
+            />
           ))}
           {nextPageToken && (
             <button
               type="button"
-              onClick={() => accessToken && loadMessages(labelId, accessToken, nextPageToken)}
+              onClick={() => accessToken && loadMessages(activeFolder, accessToken, searchQuery, nextPageToken)}
               disabled={isLoadingMore}
-              className="mt-1 py-2 rounded-xl text-xs font-bold text-primary hover:bg-primary/10 transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
+              className="w-full py-2.5 text-xs font-bold text-primary hover:bg-primary/10 transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
             >
               {isLoadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Cargar más
             </button>
           )}
-        </>
+        </div>
       )}
     </div>
   );
 
-  if (isMobile) {
-    // En mobile, leer un mensaje reemplaza la lista entera (pantalla completa) en vez de partir
-    // la pantalla en dos — mismo criterio que ya usa NotesView.tsx para sus propios paneles.
-    if (selectedId) {
-      return (
-        <div className="space-y-4 animate-fade-in px-3 pt-1 pb-6">
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedId(null);
-              setSelectedMessage(null);
-            }}
-            className="flex items-center gap-1.5 text-xs font-bold text-primary cursor-pointer"
-          >
-            <ChevronLeft className="w-4 h-4" />
-            Volver
-          </button>
-          <div className={`${SECTION_CARD(darkMode)} p-4`}>
-            {messageError ? (
-              <div className="py-10 text-center text-sm text-slate-400 dark:text-zinc-500">{messageError}</div>
+  const reader = (
+    <>
+      {selectedId && selectedMessage && !isLoadingMessage && !messageError && (
+        <ReaderActionBar
+          canArchive={canArchiveMessage(selectedMessage)}
+          canDelete={canDeleteMessage(selectedMessage)}
+          onReply={() => openReply(false)}
+          onReplyAll={() => openReply(true)}
+          onForward={openForward}
+          onArchive={() => archiveMessage(selectedMessage.id)}
+          onDelete={() => deleteMessage(selectedMessage.id)}
+          onMarkUnread={() => markUnread(selectedMessage.id)}
+          darkMode={darkMode}
+        />
+      )}
+      {messageError ? (
+        <div className="flex-1 flex items-center justify-center py-16 text-center text-sm text-slate-400 dark:text-zinc-500 px-6">{messageError}</div>
+      ) : (
+        <MessageReader message={selectedMessage} isLoading={isLoadingMessage} darkMode={darkMode} />
+      )}
+    </>
+  );
+
+  const composeModal =
+    composeState &&
+    createPortal(
+      <div
+        className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4"
+        onClick={() => setComposeState(null)}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`w-full sm:max-w-xl max-h-[92vh] sm:max-h-[85vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border force-solid-bg ${
+            darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
+          }`}
+        >
+          <div className={`flex items-center justify-between px-4 sm:px-6 py-4 border-b shrink-0 ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
+            <h3 className="font-extrabold text-sm">
+              {composeState.mode === "new" ? "Mensaje nuevo" : composeState.mode === "forward" ? "Reenviar" : "Responder"}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setComposeState(null)}
+              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800 text-zinc-400 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-2.5">
+            <input
+              value={composeState.to}
+              onChange={(e) => setComposeState({ ...composeState, to: e.target.value })}
+              placeholder="Para"
+              className={INPUT_CLS(darkMode)}
+            />
+            {!showCcBcc ? (
+              <button type="button" onClick={() => setShowCcBcc(true)} className="text-[11px] font-bold text-primary cursor-pointer">
+                + Cc/Cco
+              </button>
             ) : (
-              <MessageReader message={selectedMessage} isLoading={isLoadingMessage} darkMode={darkMode} />
+              <>
+                <input
+                  value={composeState.cc}
+                  onChange={(e) => setComposeState({ ...composeState, cc: e.target.value })}
+                  placeholder="Cc"
+                  className={INPUT_CLS(darkMode)}
+                />
+                <input
+                  value={composeState.bcc}
+                  onChange={(e) => setComposeState({ ...composeState, bcc: e.target.value })}
+                  placeholder="Cco"
+                  className={INPUT_CLS(darkMode)}
+                />
+              </>
             )}
+            <input
+              value={composeState.subject}
+              onChange={(e) => setComposeState({ ...composeState, subject: e.target.value })}
+              placeholder="Asunto"
+              className={INPUT_CLS(darkMode)}
+            />
+            <RichTextEditor value={composeState.body} onChange={(body) => setComposeState({ ...composeState, body })} placeholder="Escribí tu mensaje..." />
+          </div>
+          <div className={`flex items-center justify-end gap-2 px-4 sm:px-6 py-3 border-t shrink-0 ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
+            <button
+              type="button"
+              onClick={() => setComposeState(null)}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold text-zinc-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={handleSend}
+              disabled={isSending || !composeState.to.trim()}
+              className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-bold bg-primary text-white hover:bg-primary-hover disabled:opacity-50 cursor-pointer transition-all"
+            >
+              {isSending && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Enviar
+            </button>
           </div>
         </div>
-      );
-    }
+      </div>,
+      document.body
+    );
+
+  // El drawer de carpetas en mobile se deja traslúcido (glass), no force-solid-bg: es un panel
+  // flotante por encima del contenido (igual que el drawer de carpetas de NotesView.tsx), no una
+  // página de pantalla completa — ahí sí hace falta forzar sólido.
+  const mobileSidebarDrawer =
+    isMobile &&
+    createPortal(
+      <AnimatePresence>
+        {sidebarDrawerOpen && (
+          <>
+            <motion.div
+              key="gmail-sidebar-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="fixed inset-0 z-[90] bg-black/50"
+              onClick={() => setSidebarDrawerOpen(false)}
+            />
+            <motion.div
+              key="gmail-sidebar-drawer"
+              initial={{ x: "-110%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "-110%" }}
+              transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.8 }}
+              className={`fixed left-3 top-16 bottom-20 z-[91] w-[72vw] max-w-[280px] rounded-3xl border p-4 overflow-y-auto shadow-2xl ${
+                darkMode ? "bg-zinc-900/60 border-zinc-800" : "bg-white/80 border-slate-200"
+              }`}
+            >
+              <div className="flex justify-end mb-2">
+                <button
+                  type="button"
+                  onClick={() => setSidebarDrawerOpen(false)}
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800 text-zinc-400 cursor-pointer"
+                  title="Cerrar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {renderSidebarContent()}
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>,
+      document.body
+    );
+
+  if (isMobile) {
     return (
-      <div className="space-y-4 animate-fade-in px-3 pt-1 pb-6">
+      <div className="animate-fade-in px-3 pt-1 pb-6">
         {header}
-        {list}
+        <div className={OUTER_GLASS(darkMode)}>
+          {selectedId ? (
+            <div className={`${PANEL(darkMode)} p-4`}>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedId(null);
+                  setSelectedMessage(null);
+                }}
+                className="flex items-center gap-1.5 text-xs font-bold text-primary cursor-pointer mb-1"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                Volver
+              </button>
+              {reader}
+            </div>
+          ) : (
+            <div className={`${PANEL(darkMode)} overflow-hidden`}>{list}</div>
+          )}
+        </div>
+        {composeModal}
+        {mobileSidebarDrawer}
       </div>
     );
   }
@@ -368,18 +1001,14 @@ export default function GmailView({ darkMode }: GmailViewProps) {
   return (
     <div className="animate-fade-in px-3 sm:px-6 pt-1 sm:pt-1.5 pb-6">
       {header}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className={`${SECTION_CARD(darkMode)} p-4 lg:col-span-5 max-h-[70vh] overflow-y-auto`}>{list}</div>
-        <div className={`${SECTION_CARD(darkMode)} p-5 lg:col-span-7 max-h-[70vh]`}>
-          {messageError ? (
-            <div className="flex-1 flex items-center justify-center py-16 text-center text-sm text-slate-400 dark:text-zinc-500 px-6">
-              {messageError}
-            </div>
-          ) : (
-            <MessageReader message={selectedMessage} isLoading={isLoadingMessage} darkMode={darkMode} />
-          )}
+      <div className={OUTER_GLASS(darkMode)}>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+          <div className={`${PANEL(darkMode)} p-3 lg:col-span-3 max-h-[70vh] overflow-y-auto`}>{renderSidebarContent()}</div>
+          <div className={`${PANEL(darkMode)} lg:col-span-4 max-h-[70vh] overflow-y-auto`}>{list}</div>
+          <div className={`${PANEL(darkMode)} p-5 lg:col-span-5 max-h-[70vh]`}>{reader}</div>
         </div>
       </div>
+      {composeModal}
     </div>
   );
 }
