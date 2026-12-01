@@ -26,12 +26,18 @@ import {
   Tag,
   Flag,
   MailOpen,
-  Paperclip,
   FileText,
   Calendar,
+  DollarSign,
+  GraduationCap,
+  HeartPulse,
+  UtensilsCrossed,
+  StickyNote as StickyNoteIcon,
 } from "lucide-react";
 import { getAccessToken, initAuth, triggerSilentReauth } from "../lib/supabase";
 import { subscribeToCategory } from "../lib/firestoreSyncService";
+import { useNotes } from "../hooks/useNotes";
+import { useLockBodyScroll } from "../hooks/useLockBodyScroll";
 import {
   fetchGmailMessages,
   fetchGmailMessageFull,
@@ -41,7 +47,17 @@ import {
   sendGmailMessage,
   GmailApiError,
 } from "../lib/gmailService";
-import type { GmailLabel, GmailMessageFull, GmailMessageSummary, TurnoCompromiso } from "../types";
+import type {
+  DetailedPayment,
+  ExamenItem,
+  GmailLabel,
+  GmailMessageFull,
+  GmailMessageSummary,
+  MateriaInfo,
+  MealPlan,
+  MedicalRecord,
+  TurnoCompromiso,
+} from "../types";
 import type { AddressEntry } from "./AddressBookModal";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { RichTextEditor } from "./RichTextEditor";
@@ -51,14 +67,11 @@ interface GmailViewProps {
   darkMode: boolean;
   userEmail?: string;
   turnosCompromisos?: TurnoCompromiso[];
-}
-
-interface ComposeAttachment {
-  filename: string;
-  mimeType: string;
-  /** Base64 estándar (sin el prefijo data:...;base64, de FileReader), tal como lo espera gmailService. */
-  data: string;
-  size: number;
+  detailedPayments?: DetailedPayment[];
+  materiasInfo?: MateriaInfo[];
+  examenes?: ExamenItem[];
+  medicalRecords?: MedicalRecord[];
+  meals?: MealPlan[];
 }
 
 // Tope prudente por debajo del límite real de Gmail (~25MB del mensaje entero, de por sí ya
@@ -69,6 +82,44 @@ const MAX_ATTACHMENTS_BYTES = 18 * 1024 * 1024;
 interface GmailContact {
   name: string;
   email: string;
+}
+
+// Un ítem elegible para "Adjuntar de la app" — cualquier sección produce esta misma forma, así el
+// picker y el buscador no necesitan saber nada de cada tipo de dato en particular.
+interface AttachableItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  html: string;
+}
+
+interface AttachCategory {
+  id: string;
+  label: string;
+  icon: typeof Inbox;
+  items: AttachableItem[];
+}
+
+function stripHtml(html: string): string {
+  return (html || "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Tarjeta de info para insertar en el cuerpo del mail — SIEMPRE con colores propios (fondo claro,
+// texto oscuro), nunca heredados del tema de la app: esto se vuelve parte de un email real, que
+// cualquier destinatario puede abrir en cualquier cliente de correo (no solo en el lector oscuro
+// de esta app) — depender del tema causaba la tarjeta ilegible reportada (texto claro sin fondo
+// oscuro real detrás, por la cascada del iframe).
+function buildInfoCard(title: string, lines: string[], extraHtml?: string): string {
+  const linesHtml = lines.filter(Boolean).map((l) => escapeHtml(l)).join(" · ");
+  return `<div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;margin:10px 0;font-family:sans-serif;background:#f8fafc">
+    <p style="margin:0 0 4px;font-weight:bold;color:#1f2937">${escapeHtml(title)}</p>
+    ${linesHtml ? `<p style="margin:0;font-size:12px;color:#64748b">${linesHtml}</p>` : ""}
+    ${extraHtml ? `<div style="margin-top:6px;font-size:13px;color:#334155">${extraHtml}</div>` : ""}
+  </div>`;
 }
 
 interface FolderEntry {
@@ -250,7 +301,10 @@ interface ComposeState {
   bcc: string;
   subject: string;
   body: string;
-  attachments: ComposeAttachment[];
+  // Mismo shape nativo de RichTextEditor ({name,url}, url = data: URL completo de FileReader) —
+  // se le pasa directo como sus props attachments/onAttachmentsChange, sin adaptador intermedio;
+  // solo se convierte a lo que espera gmailService (filename/mimeType/data en base64) al enviar.
+  attachments: { name: string; url: string }[];
   threadId?: string;
   inReplyTo?: string;
   references?: string;
@@ -263,7 +317,13 @@ interface ComposeState {
 // raras de un origen "null" al pintar fuentes/imágenes. allow-popups + ...-to-escape-sandbox deja
 // que los links del mail (siempre con target="_blank" vía <base> de abajo) abran una pestaña
 // real en vez de intentar navegar el propio iframe, que no tiene a dónde ir.
-function GmailMessageBody({ html, text, darkMode }: { html?: string; text?: string; darkMode: boolean }) {
+//
+// Fondo del body SIEMPRE blanco/claro, sin importar el tema oscuro/claro de la app: un email real
+// (sobre todo uno con estilos propios, como los que arma este mismo compose) está pensado para
+// leerse sobre fondo claro, y "transparent" acá no cascadea de forma confiable hasta el panel
+// oscuro de atrás (quedaba texto claro sin fondo oscuro real detrás = ilegible). Gmail real hace
+// lo mismo: aun en modo oscuro, el cuerpo del mensaje se ve sobre una superficie clara.
+function GmailMessageBody({ html, text }: { html?: string; text?: string }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const resize = useCallback(() => {
@@ -275,9 +335,9 @@ function GmailMessageBody({ html, text, darkMode }: { html?: string; text?: stri
 
   if (html) {
     const srcDoc = `<!doctype html><html><head><meta charset="utf-8" /><base target="_blank" /><style>
-      body { margin: 0; padding: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; word-wrap: break-word; overflow-wrap: break-word; color: ${darkMode ? "#e4e4e7" : "#1f2937"}; background: transparent; }
+      body { margin: 0; padding: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; word-wrap: break-word; overflow-wrap: break-word; color: #1f2937; background: #ffffff; }
       img { max-width: 100%; height: auto; }
-      a { color: ${darkMode ? "#a5b4fc" : "#4f46e5"}; }
+      a { color: #4f46e5; }
       blockquote { margin-left: 8px; }
     </style></head><body>${html}</body></html>`;
     return (
@@ -287,7 +347,7 @@ function GmailMessageBody({ html, text, darkMode }: { html?: string; text?: stri
         srcDoc={srcDoc}
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         onLoad={resize}
-        className="w-full border-0 rounded-xl bg-transparent"
+        className="w-full border-0 rounded-xl bg-white"
         style={{ minHeight: 120 }}
       />
     );
@@ -476,19 +536,30 @@ function MessageReader({ message, isLoading, darkMode }: { message: GmailMessage
         {message.cc && <p className="truncate">Cc: {message.cc}</p>}
         <p>{formatFullDate(message.date)}</p>
       </div>
-      <GmailMessageBody html={message.bodyHtml} text={message.bodyText} darkMode={darkMode} />
+      <GmailMessageBody html={message.bodyHtml} text={message.bodyText} />
     </div>
   );
 }
 
-export default function GmailView({ darkMode, userEmail, turnosCompromisos }: GmailViewProps) {
+export default function GmailView({
+  darkMode,
+  userEmail,
+  turnosCompromisos,
+  detailedPayments,
+  materiasInfo,
+  examenes,
+  medicalRecords,
+  meals,
+}: GmailViewProps) {
   const isMobile = useIsMobile();
   const { showToast } = useToast();
+  const { notes: quickNotes } = useNotes(userEmail);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [labels, setLabels] = useState<GmailLabel[]>([]);
   const [addressBookEntries, setAddressBookEntries] = useState<AddressEntry[]>([]);
   const [attachAppPickerOpen, setAttachAppPickerOpen] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [attachCategoryId, setAttachCategoryId] = useState<string | null>(null);
+  const [attachSearch, setAttachSearch] = useState("");
 
   const [activeFolder, setActiveFolder] = useState<FolderEntry>(SYSTEM_FOLDERS[0]);
   const [searchDraft, setSearchDraft] = useState("");
@@ -510,6 +581,10 @@ export default function GmailView({ darkMode, userEmail, turnosCompromisos }: Gm
   const [showCcBcc, setShowCcBcc] = useState(false);
   const [isSending, setIsSending] = useState(false);
 
+  // El fondo (todo lo que queda detrás del modal de redactar) no debe poder scrollear mientras
+  // está abierto — mismo hook que ya usan los demás modales de la app (AddressBookModal, etc.).
+  useLockBodyScroll(composeState !== null);
+
   const userLabelFolders: FolderEntry[] = useMemo(
     () =>
       labels
@@ -518,6 +593,107 @@ export default function GmailView({ darkMode, userEmail, turnosCompromisos }: Gm
         .sort((a, b) => a.name.localeCompare(b.name)),
     [labels]
   );
+
+  // Fuentes de "Adjuntar de la app": cada sección que tenga datos cargados aparece como su propia
+  // categoría en el picker — si una sección está vacía (nunca se usó / sin datos todavía), su
+  // categoría directamente no se muestra, en vez de ofrecer una lista vacía sin sentido.
+  const attachCategories: AttachCategory[] = useMemo(() => {
+    const categories: AttachCategory[] = [];
+    if (turnosCompromisos?.length) {
+      categories.push({
+        id: "turnos",
+        label: "Turnos",
+        icon: Calendar,
+        items: turnosCompromisos.map((t) => ({
+          id: t.id,
+          title: t.descripcion,
+          subtitle: `${t.categoria} · ${formatFullDate(t.fecha)}${t.lugar ? ` · ${t.lugar}` : ""}`,
+          html: buildInfoCard(t.descripcion, [t.categoria, formatFullDate(t.fecha), t.lugar, t.doctor ? `Profesional: ${t.doctor}` : ""]),
+        })),
+      });
+    }
+    if (quickNotes?.length) {
+      categories.push({
+        id: "notas",
+        label: "Notas",
+        icon: StickyNoteIcon,
+        items: quickNotes.map((n) => {
+          const title = n.title?.trim() || "(sin título)";
+          return {
+            id: n.id,
+            title,
+            subtitle: stripHtml(n.text).slice(0, 90),
+            html: buildInfoCard(title, [], n.text),
+          };
+        }),
+      });
+    }
+    if (detailedPayments?.length) {
+      categories.push({
+        id: "finanzas",
+        label: "Finanzas",
+        icon: DollarSign,
+        items: detailedPayments.map((p) => ({
+          id: p.id,
+          title: p.descripcion,
+          subtitle: `${p.categoria} · $${p.montoAPagar.toLocaleString("es-AR")} · vence ${formatFullDate(p.fechaVencimiento)}`,
+          html: buildInfoCard(p.descripcion, [p.categoria, `$${p.montoAPagar.toLocaleString("es-AR")}`, `Vence: ${formatFullDate(p.fechaVencimiento)}`]),
+        })),
+      });
+    }
+    if (materiasInfo?.length || examenes?.length) {
+      const items: AttachableItem[] = [
+        ...(materiasInfo || []).map((m) => ({
+          id: `materia-${m.id}`,
+          title: m.materia,
+          subtitle: `${m.estado} · ${m.anoCursado} ${m.cuatrimestre}`,
+          html: buildInfoCard(m.materia, [m.estado, `${m.anoCursado} - ${m.cuatrimestre}`]),
+        })),
+        ...(examenes || []).map((e) => ({
+          id: `examen-${e.id}`,
+          title: `${e.materia} (${e.estado})`,
+          subtitle: `${formatFullDate(e.fecha)}${e.hora ? ` ${e.hora}` : ""} · Aula ${e.aula}`,
+          html: buildInfoCard(`${e.materia} — ${e.estado}`, [formatFullDate(e.fecha), e.hora || "", `Aula ${e.aula}`]),
+        })),
+      ];
+      categories.push({ id: "universidad", label: "Universidad", icon: GraduationCap, items });
+    }
+    if (medicalRecords?.length) {
+      categories.push({
+        id: "salud",
+        label: "Salud",
+        icon: HeartPulse,
+        items: medicalRecords.map((r) => ({
+          id: r.id,
+          title: `${r.type} — ${r.patient}`,
+          subtitle: `${formatFullDate(r.studyDate)} · ${r.location}`,
+          html: buildInfoCard(`${r.type} — ${r.patient}`, [formatFullDate(r.studyDate), r.location, r.doctorId]),
+        })),
+      });
+    }
+    if (meals?.length) {
+      categories.push({
+        id: "comidas",
+        label: "Comidas",
+        icon: UtensilsCrossed,
+        items: meals.map((m) => ({
+          id: m.id,
+          title: `Menú del ${m.day}`,
+          subtitle: `Desayuno: ${m.breakfast} · Almuerzo: ${m.lunch} · Cena: ${m.dinner}`,
+          html: buildInfoCard(`Menú del ${m.day}`, [`Desayuno: ${m.breakfast}`, `Almuerzo: ${m.lunch}`, `Cena: ${m.dinner}`, m.snack ? `Merienda: ${m.snack}` : ""]),
+        })),
+      });
+    }
+    return categories;
+  }, [turnosCompromisos, quickNotes, detailedPayments, materiasInfo, examenes, medicalRecords, meals]);
+
+  const activeAttachCategory = attachCategories.find((c) => c.id === attachCategoryId) || attachCategories[0];
+  const filteredAttachItems = useMemo(() => {
+    if (!activeAttachCategory) return [];
+    const q = attachSearch.trim().toLowerCase();
+    if (!q) return activeAttachCategory.items;
+    return activeAttachCategory.items.filter((it) => it.title.toLowerCase().includes(q) || it.subtitle.toLowerCase().includes(q));
+  }, [activeAttachCategory, attachSearch]);
 
   // El Libro de Direcciones (AddressBookModal.tsx) es en general de lugares (consultorios,
   // hospitales), no de personas — pero algunas entradas sí tienen un email cargado, y esas sirven
@@ -720,47 +896,21 @@ export default function GmailView({ darkMode, userEmail, turnosCompromisos }: Gm
     setComposeState({ mode: "forward", to: "", cc: "", bcc: "", subject: `Fwd: ${subjectBase}`, body: buildQuotedBody(m), attachments: [] });
   };
 
-  // FileReader da un data: URL completo ("data:<mime>;base64,<...>") — gmailService solo quiere la
-  // parte base64 (arma sus propios headers MIME con el mimeType real del File).
-  const handleFilesPicked = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    const readFile = (file: File) =>
-      new Promise<ComposeAttachment>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = reader.result as string;
-          resolve({
-            filename: file.name,
-            mimeType: file.type || "application/octet-stream",
-            data: result.slice(result.indexOf(",") + 1),
-            size: file.size,
-          });
-        };
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(file);
-      });
-    try {
-      const picked = await Promise.all(Array.from(files).map(readFile));
-      setComposeState((prev) => (prev ? { ...prev, attachments: [...prev.attachments, ...picked] } : prev));
-    } catch {
-      showToast("No se pudo leer uno de los archivos.", "error");
-    }
+  // Un único ítem (de cualquier categoría) elegido en "Adjuntar de la app": se agrega como bloque
+  // al final del cuerpo (no como archivo adjunto aparte) — así quien lo recibe lo ve directo en
+  // el mail, sin tener que abrir nada.
+  const insertAttachableItem = (item: AttachableItem) => {
+    setComposeState((prev) => (prev ? { ...prev, body: prev.body + item.html } : prev));
+    setAttachAppPickerOpen(false);
   };
 
-  const removeAttachment = (index: number) => {
-    setComposeState((prev) => (prev ? { ...prev, attachments: prev.attachments.filter((_, i) => i !== index) } : prev));
-  };
-
-  // Inserta un resumen del turno/compromiso elegido como un bloque al final del cuerpo (no como
-  // archivo adjunto aparte) — así quien lo recibe lo ve directo en el mail, sin tener que abrir nada.
-  const insertTurnoIntoCompose = (t: TurnoCompromiso) => {
-    const block = `<div style="border:1px solid #ccc;border-radius:10px;padding:12px;margin:10px 0;font-family:sans-serif">
-      <p style="margin:0 0 4px;font-weight:bold">${escapeHtml(t.descripcion)}</p>
-      <p style="margin:0;font-size:12px;color:#777">${escapeHtml(t.categoria)} · ${escapeHtml(formatFullDate(t.fecha))}${t.lugar ? ` · ${escapeHtml(t.lugar)}` : ""}</p>
-      ${t.doctor ? `<p style="margin:4px 0 0;font-size:12px;color:#777">Profesional: ${escapeHtml(t.doctor)}</p>` : ""}
-    </div>`;
-    setComposeState((prev) => (prev ? { ...prev, body: prev.body + block } : prev));
-  };
+  // FileReader (vía RichTextEditor, que es quien maneja el picker de archivos) da un data: URL
+  // completo ("data:<mime>;base64,<...>") — gmailService solo quiere filename/mimeType/base64
+  // sueltos (arma sus propios headers MIME), así que se parsea recién acá, al enviar.
+  function parseDataUrlAttachment(entry: { name: string; url: string }): { filename: string; mimeType: string; data: string } {
+    const match = entry.url.match(/^data:([^;,]*)(?:;[^,]*)?,(.*)$/s);
+    return { filename: entry.name, mimeType: match?.[1] || "application/octet-stream", data: match?.[2] || "" };
+  }
 
   const handleSend = async () => {
     if (!accessToken || !composeState) return;
@@ -768,7 +918,8 @@ export default function GmailView({ darkMode, userEmail, turnosCompromisos }: Gm
       showToast("Ingresá al menos un destinatario.", "error");
       return;
     }
-    const totalBytes = composeState.attachments.reduce((sum, a) => sum + a.size, 0);
+    const parsedAttachments = composeState.attachments.map(parseDataUrlAttachment);
+    const totalBytes = parsedAttachments.reduce((sum, a) => sum + Math.ceil((a.data.length * 3) / 4), 0);
     if (totalBytes > MAX_ATTACHMENTS_BYTES) {
       showToast("Los adjuntos superan el límite de Gmail (~18 MB en total). Sacá alguno para poder enviar.", "error");
       return;
@@ -784,7 +935,7 @@ export default function GmailView({ darkMode, userEmail, turnosCompromisos }: Gm
         threadId: composeState.threadId,
         inReplyTo: composeState.inReplyTo,
         references: composeState.references,
-        attachments: composeState.attachments.map((a) => ({ filename: a.filename, mimeType: a.mimeType, data: a.data })),
+        attachments: parsedAttachments,
       });
       showToast("Mensaje enviado.", "success");
       setComposeState(null);
@@ -1061,57 +1212,29 @@ export default function GmailView({ darkMode, userEmail, turnosCompromisos }: Gm
               placeholder="Asunto"
               className={INPUT_CLS(darkMode)}
             />
-            <RichTextEditor value={composeState.body} onChange={(body) => setComposeState({ ...composeState, body })} placeholder="Escribí tu mensaje..." />
-
-            <div className="flex items-center gap-2 flex-wrap">
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  handleFilesPicked(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 cursor-pointer transition-colors"
-              >
-                <Paperclip className="w-3.5 h-3.5" /> Adjuntar archivo
-              </button>
-              {!!turnosCompromisos?.length && (
-                <button
-                  type="button"
-                  onClick={() => setAttachAppPickerOpen(true)}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 cursor-pointer transition-colors"
-                >
-                  <FileText className="w-3.5 h-3.5" /> Adjuntar de la app
-                </button>
-              )}
-            </div>
-            {composeState.attachments.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {composeState.attachments.map((a, i) => (
-                  <span
-                    key={`${a.filename}-${i}`}
-                    className="flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+            <RichTextEditor
+              value={composeState.body}
+              onChange={(body) => setComposeState({ ...composeState, body })}
+              placeholder="Escribí tu mensaje..."
+              attachments={composeState.attachments}
+              onAttachmentsChange={(attachments) => setComposeState((prev) => (prev ? { ...prev, attachments } : prev))}
+              extraToolbarActions={
+                attachCategories.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachCategoryId(attachCategories[0]?.id ?? null);
+                      setAttachSearch("");
+                      setAttachAppPickerOpen(true);
+                    }}
+                    className="p-2 rounded-lg transition-colors text-slate-700 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-800"
+                    title="Adjuntar de la app"
                   >
-                    <Paperclip className="w-3 h-3 shrink-0" />
-                    <span className="truncate max-w-[160px]">{a.filename}</span>
-                    <button
-                      type="button"
-                      onClick={() => removeAttachment(i)}
-                      className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-zinc-700 cursor-pointer"
-                      title="Quitar adjunto"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
+                    <FileText className="w-4 h-4" />
+                  </button>
+                ) : undefined
+              }
+            />
           </div>
           <div className={`flex items-center justify-end gap-2 px-4 sm:px-6 py-3 border-t shrink-0 ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
             <button
@@ -1144,13 +1267,13 @@ export default function GmailView({ darkMode, userEmail, turnosCompromisos }: Gm
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`w-full max-w-md max-h-[80vh] flex flex-col overflow-hidden rounded-3xl border force-solid-bg ${
+          className={`w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden rounded-3xl border force-solid-bg ${
             darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
           }`}
         >
           <div className={`flex items-center justify-between px-5 py-4 border-b shrink-0 ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
             <h3 className="font-extrabold text-sm flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-primary" /> Adjuntar un turno/compromiso
+              <FileText className="w-4 h-4 text-primary" /> Adjuntar de la app
             </h3>
             <button
               type="button"
@@ -1160,25 +1283,46 @@ export default function GmailView({ darkMode, userEmail, turnosCompromisos }: Gm
               <X className="w-4 h-4" />
             </button>
           </div>
+          <div className={`flex items-center gap-1.5 px-5 py-3 border-b shrink-0 overflow-x-auto no-scrollbar ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
+            {attachCategories.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setAttachCategoryId(c.id)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-all shrink-0 ${
+                  activeAttachCategory?.id === c.id
+                    ? "bg-primary/10 text-primary"
+                    : "bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700"
+                }`}
+              >
+                <c.icon className="w-3.5 h-3.5" /> {c.label}
+              </button>
+            ))}
+          </div>
+          <div className="px-5 pt-3 shrink-0 relative">
+            <Search className="w-3.5 h-3.5 absolute left-8 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500 pointer-events-none" />
+            <input
+              value={attachSearch}
+              onChange={(e) => setAttachSearch(e.target.value)}
+              placeholder={`Buscar en ${activeAttachCategory?.label || ""}...`}
+              className={`${INPUT_CLS(darkMode)} pl-8`}
+            />
+          </div>
           <div className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
-            {(turnosCompromisos || []).length === 0 ? (
-              <p className="text-center text-sm text-slate-400 dark:text-zinc-500 py-10 px-4">No tenés turnos o compromisos guardados.</p>
+            {filteredAttachItems.length === 0 ? (
+              <p className="text-center text-sm text-slate-400 dark:text-zinc-500 py-10 px-4">
+                {activeAttachCategory ? "Nada para mostrar acá." : "Todavía no hay nada guardado en ninguna sección."}
+              </p>
             ) : (
-              turnosCompromisos!.map((t) => (
+              filteredAttachItems.map((item) => (
                 <button
-                  key={t.id}
+                  key={item.id}
                   type="button"
-                  onClick={() => {
-                    insertTurnoIntoCompose(t);
-                    setAttachAppPickerOpen(false);
-                  }}
+                  onClick={() => insertAttachableItem(item)}
                   className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-zinc-800/60 cursor-pointer transition-colors"
                 >
-                  <p className="text-xs font-bold truncate">{t.descripcion}</p>
-                  <p className="text-[11px] text-slate-400 dark:text-zinc-500 truncate">
-                    {t.categoria} · {formatFullDate(t.fecha)}
-                    {t.lugar ? ` · ${t.lugar}` : ""}
-                  </p>
+                  <p className="text-xs font-bold truncate">{item.title}</p>
+                  <p className="text-[11px] text-slate-400 dark:text-zinc-500 truncate">{item.subtitle}</p>
                 </button>
               ))
             )}

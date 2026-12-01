@@ -3065,6 +3065,11 @@ export default function App() {
                   darkMode={darkMode}
                   userEmail={user?.email || userProfile?.email || "hernanmaximiliano10@gmail.com"}
                   turnosCompromisos={turnosCompromisos}
+                  detailedPayments={detailedPayments}
+                  materiasInfo={materiasInfo}
+                  examenes={examenes}
+                  medicalRecords={medicalRecords}
+                  meals={meals}
                 />
               )}
 
