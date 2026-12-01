@@ -424,6 +424,8 @@ export default function App() {
     if (category === "notas") {
       if (activeSubTab === "vault") {
         setQuickVaultAddNonce(Date.now());
+      } else if (activeSubTab === "gmail") {
+        setQuickGmailComposeNonce(Date.now());
       } else {
         setQuickNoteComposeNonce(Date.now());
       }
@@ -597,6 +599,9 @@ export default function App() {
   // "+" de la barra inferior en mobile, estando parado en Notas > Caja Fuerte: abre directo el
   // formulario de "nueva contraseña" en vez del de "nueva nota" (ver handleQuickAdd más abajo).
   const [quickVaultAddNonce, setQuickVaultAddNonce] = useState<number | undefined>(undefined);
+
+  // Mismo mecanismo, para Notas > Gmail: el "+" abre "Redactar" en vez de crear una nota nueva.
+  const [quickGmailComposeNonce, setQuickGmailComposeNonce] = useState<number | undefined>(undefined);
 
   // "Editar" en la miniatura de Notas Rápidas de Inicio — navega a Notas Rápidas con esa nota ya
   // seleccionada en el panel de detalle, lista para editar (en vez de editarla ahí mismo en el
@@ -3072,6 +3077,8 @@ export default function App() {
                   tasks={tasks}
                   medicalRecords={medicalRecords}
                   meals={meals}
+                  autoOpenCompose={quickGmailComposeNonce}
+                  onComposeHandled={() => setQuickGmailComposeNonce(undefined)}
                 />
               )}
 
