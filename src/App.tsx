@@ -3060,7 +3060,9 @@ export default function App() {
                 />
               )}
 
-              {currentTab === "notes" && activeSubTab === "gmail" && <GmailView darkMode={darkMode} />}
+              {currentTab === "notes" && activeSubTab === "gmail" && (
+                <GmailView darkMode={darkMode} userEmail={user?.email || userProfile?.email || "hernanmaximiliano10@gmail.com"} />
+              )}
 
               {currentTab === "notes" && activeSubTab !== "events" && activeSubTab !== "gmail" && (
                 <NotesView

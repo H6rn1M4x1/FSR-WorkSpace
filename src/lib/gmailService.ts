@@ -1,4 +1,4 @@
-import type { GmailMessageFull, GmailMessageSummary } from "../types";
+import type { GmailLabel, GmailMessageFull, GmailMessageSummary } from "../types";
 
 const GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 
@@ -48,6 +48,41 @@ function decodeBase64Url(data: string): string {
   }
 }
 
+// Inversa de decodeBase64Url: UTF-8 -> base64 estándar, para armar el MIME crudo de un mensaje
+// saliente (subject codificado RFC 2047, cuerpo en base64 estándar) antes del base64url final que
+// exige el campo "raw" de la API.
+function utf8ToBase64(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+function encodeBase64Url(input: string): string {
+  return utf8ToBase64(input).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+// RFC 2047: un subject con tildes/emoji no puede ir crudo en un header de email — se envuelve en
+// un "encoded-word" =?UTF-8?B?...?=. Si ya es ASCII puro (el caso común) se deja tal cual, más
+// legible en cualquier cliente que no entienda encoded-words.
+function encodeSubjectHeader(subject: string): string {
+  // eslint-disable-next-line no-control-regex
+  if (/^[\x00-\x7F]*$/.test(subject)) return subject;
+  return `=?UTF-8?B?${utf8ToBase64(subject)}?=`;
+}
+
+// Un "To"/"Cc"/"Bcc" con un salto de línea pegado por error rompería el mensaje entero (headers de
+// email separados por \r\n) — se sanea antes de usarlo, nunca se confía en texto tipeado a mano.
+function sanitizeHeaderValue(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim();
+}
+
+// RFC 2045 exige líneas de a lo sumo 76 caracteres en un cuerpo base64 — varios parsers de email
+// (no Gmail, que es tolerante) rechazan o cortan una sola línea gigante.
+function wrapBase64Body(b64: string): string {
+  return b64.replace(/.{1,76}/g, (line) => `${line}\r\n`).trimEnd();
+}
+
 interface GmailApiPart {
   mimeType?: string;
   body?: { data?: string };
@@ -79,18 +114,46 @@ function extractBody(part: GmailApiPart | undefined): { html?: string; text?: st
   return {};
 }
 
-async function gmailFetch(accessToken: string, path: string, failureMessage: string): Promise<any> {
-  const res = await fetch(`${GMAIL_API_BASE}${path}`, { headers: authHeaders(accessToken) });
+async function gmailFetch(accessToken: string, path: string, failureMessage: string, init?: RequestInit): Promise<any> {
+  const res = await fetch(`${GMAIL_API_BASE}${path}`, { ...init, headers: { ...authHeaders(accessToken), ...(init?.headers || {}) } });
   if (!res.ok) throw new GmailApiError(res.status, failureMessage);
-  return res.json();
+  if (res.status === 204) return null;
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
+function toSummary(msg: any): GmailMessageSummary {
+  const headers: GmailHeader[] | undefined = msg.payload?.headers;
+  const { name, email } = parseFromHeader(findHeader(headers, "From"));
+  const labelIds: string[] = msg.labelIds || [];
+  return {
+    id: msg.id,
+    threadId: msg.threadId,
+    from: name,
+    fromEmail: email,
+    subject: findHeader(headers, "Subject") || "(sin asunto)",
+    date: findHeader(headers, "Date"),
+    snippet: msg.snippet || "",
+    isUnread: labelIds.includes("UNREAD"),
+    isStarred: labelIds.includes("STARRED"),
+    labelIds,
+  };
+}
+
+export async function fetchGmailLabels(accessToken: string): Promise<GmailLabel[]> {
+  const data = await gmailFetch(accessToken, "/labels", "No se pudieron cargar las etiquetas de Gmail.");
+  const labels: { id: string; name: string; type: string }[] = data?.labels || [];
+  return labels.map((l) => ({ id: l.id, name: l.name, type: l.type === "system" ? "system" : "user" }));
 }
 
 export async function fetchGmailMessages(
   accessToken: string,
-  options: { labelId?: string; pageToken?: string; maxResults?: number } = {}
+  options: { labelIds?: string[]; query?: string; pageToken?: string; maxResults?: number } = {}
 ): Promise<{ messages: GmailMessageSummary[]; nextPageToken?: string }> {
-  const { labelId = "INBOX", pageToken, maxResults = 20 } = options;
-  const listParams = new URLSearchParams({ maxResults: String(maxResults), labelIds: labelId });
+  const { labelIds, query, pageToken, maxResults = 25 } = options;
+  const listParams = new URLSearchParams({ maxResults: String(maxResults) });
+  (labelIds || []).forEach((id) => listParams.append("labelIds", id));
+  if (query) listParams.set("q", query);
   if (pageToken) listParams.set("pageToken", pageToken);
 
   const listData = await gmailFetch(accessToken, `/messages?${listParams}`, "No se pudieron listar los mensajes de Gmail.");
@@ -99,26 +162,11 @@ export async function fetchGmailMessages(
 
   // Un fetch por mensaje, en paralelo: la API de Gmail no tiene forma de traer metadata de varios
   // mensajes en un solo pedido liviano (messages.list solo da id+threadId). Para una página chica
-  // (20 por defecto) el paralelismo del browser lo resuelve en la práctica como un solo
+  // (25 por defecto) el paralelismo del browser lo resuelve en la práctica como un solo
   // round-trip, sin la fragilidad de armar a mano el protocolo de batch multipart de Gmail.
   const metaParams = "format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date";
   const messages = await Promise.all(
-    refs.map(async (ref) => {
-      const msg = await gmailFetch(accessToken, `/messages/${ref.id}?${metaParams}`, "No se pudo leer un mensaje de Gmail.");
-      const headers: GmailHeader[] | undefined = msg.payload?.headers;
-      const { name, email } = parseFromHeader(findHeader(headers, "From"));
-      const summary: GmailMessageSummary = {
-        id: msg.id,
-        threadId: msg.threadId,
-        from: name,
-        fromEmail: email,
-        subject: findHeader(headers, "Subject") || "(sin asunto)",
-        date: findHeader(headers, "Date"),
-        snippet: msg.snippet || "",
-        isUnread: (msg.labelIds || []).includes("UNREAD"),
-      };
-      return summary;
-    })
+    refs.map(async (ref) => toSummary(await gmailFetch(accessToken, `/messages/${ref.id}?${metaParams}`, "No se pudo leer un mensaje de Gmail.")))
   );
 
   return { messages, nextPageToken: listData.nextPageToken };
@@ -127,19 +175,67 @@ export async function fetchGmailMessages(
 export async function fetchGmailMessageFull(accessToken: string, messageId: string): Promise<GmailMessageFull> {
   const msg = await gmailFetch(accessToken, `/messages/${messageId}?format=full`, "No se pudo abrir el mensaje de Gmail.");
   const headers: GmailHeader[] | undefined = msg.payload?.headers;
-  const { name, email } = parseFromHeader(findHeader(headers, "From"));
   const { html, text } = extractBody(msg.payload);
   return {
-    id: msg.id,
-    threadId: msg.threadId,
-    from: name,
-    fromEmail: email,
+    ...toSummary(msg),
     to: findHeader(headers, "To"),
-    subject: findHeader(headers, "Subject") || "(sin asunto)",
-    date: findHeader(headers, "Date"),
-    snippet: msg.snippet || "",
-    isUnread: (msg.labelIds || []).includes("UNREAD"),
+    cc: findHeader(headers, "Cc") || undefined,
+    messageIdHeader: findHeader(headers, "Message-ID") || undefined,
     bodyHtml: html,
     bodyText: text,
   };
+}
+
+// Cambia labels de un mensaje — mismo endpoint para marcar leído/no leído (UNREAD), destacar
+// (STARRED) y archivar (sacarle INBOX): son todas la misma operación modify con distintos ids.
+export async function modifyGmailMessage(
+  accessToken: string,
+  messageId: string,
+  changes: { addLabelIds?: string[]; removeLabelIds?: string[] }
+): Promise<void> {
+  await gmailFetch(accessToken, `/messages/${messageId}/modify`, "No se pudo actualizar el mensaje.", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(changes),
+  });
+}
+
+export async function trashGmailMessage(accessToken: string, messageId: string): Promise<void> {
+  await gmailFetch(accessToken, `/messages/${messageId}/trash`, "No se pudo eliminar el mensaje.", { method: "POST" });
+}
+
+export interface GmailComposeInput {
+  to: string;
+  cc?: string;
+  bcc?: string;
+  subject: string;
+  bodyHtml: string;
+  threadId?: string;
+  // Header "Message-ID" (GmailMessageFull.messageIdHeader) del mensaje que se está respondiendo —
+  // sin esto el hilo igual se arma bien en Gmail (vía threadId), pero no en otros clientes de mail
+  // que abran el mismo hilo, que dependen de In-Reply-To/References para agruparlo.
+  inReplyTo?: string;
+  references?: string;
+}
+
+// Arma el mensaje RFC 2822 crudo a mano (sin libs: no hay ninguna de MIME en este proyecto) y lo
+// manda en texto/html — el compose de GmailView usa RichTextEditor, que ya produce HTML.
+export async function sendGmailMessage(accessToken: string, input: GmailComposeInput): Promise<void> {
+  const headerLines = [`To: ${sanitizeHeaderValue(input.to)}`];
+  if (input.cc) headerLines.push(`Cc: ${sanitizeHeaderValue(input.cc)}`);
+  if (input.bcc) headerLines.push(`Bcc: ${sanitizeHeaderValue(input.bcc)}`);
+  headerLines.push(`Subject: ${encodeSubjectHeader(sanitizeHeaderValue(input.subject))}`);
+  if (input.inReplyTo) headerLines.push(`In-Reply-To: ${sanitizeHeaderValue(input.inReplyTo)}`);
+  if (input.references) headerLines.push(`References: ${sanitizeHeaderValue(input.references)}`);
+  headerLines.push("MIME-Version: 1.0");
+  headerLines.push('Content-Type: text/html; charset="UTF-8"');
+  headerLines.push("Content-Transfer-Encoding: base64");
+
+  const raw = `${headerLines.join("\r\n")}\r\n\r\n${wrapBase64Body(utf8ToBase64(input.bodyHtml))}`;
+
+  await gmailFetch(accessToken, "/messages/send", "No se pudo enviar el mensaje.", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ raw: encodeBase64Url(raw), threadId: input.threadId }),
+  });
 }
