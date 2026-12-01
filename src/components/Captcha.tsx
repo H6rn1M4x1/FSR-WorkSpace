@@ -63,6 +63,12 @@ export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
   const resolveTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [verifying, setVerifying] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  // DIAGNÓSTICO TEMPORAL (sacar en el próximo commit real): cuenta cuántas veces se crea el
+  // widget y hace tictac desde la última vez, para ver en video si Turnstile se recrea solo
+  // (algo lo remonta) o si se queda colgado en un único intento sin nunca resolver.
+  const [debugAttempts, setDebugAttempts] = useState(0);
+  const [debugSecondsSinceAttempt, setDebugSecondsSinceAttempt] = useState(0);
+  const debugTickRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   const clearResolveTimeout = () => {
     if (resolveTimeoutRef.current) {
@@ -79,6 +85,11 @@ export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
     try {
       setLoadFailed(false);
       clearResolveTimeout();
+      // DIAGNÓSTICO TEMPORAL
+      setDebugAttempts((n) => n + 1);
+      setDebugSecondsSinceAttempt(0);
+      if (debugTickRef.current) clearInterval(debugTickRef.current);
+      debugTickRef.current = setInterval(() => setDebugSecondsSinceAttempt((s) => s + 1), 1000);
       containerRef.current.innerHTML = "";
       const id = window.turnstile.render(containerRef.current, {
         sitekey: SITE_KEY,
@@ -147,6 +158,7 @@ export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
       if (pollInterval) clearInterval(pollInterval);
       if (giveUpTimer) clearTimeout(giveUpTimer);
       clearResolveTimeout();
+      if (debugTickRef.current) clearInterval(debugTickRef.current); // DIAGNÓSTICO TEMPORAL
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [darkMode]);
@@ -172,6 +184,10 @@ export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
               Verificando...
             </div>
           )}
+          {/* DIAGNÓSTICO TEMPORAL — sacar en el próximo commit real */}
+          <div className="text-[10px] text-slate-400 dark:text-zinc-500 font-mono font-bold">
+            [debug] intento #{debugAttempts} · {debugSecondsSinceAttempt}s desde el último intento
+          </div>
         </div>
       ) : (
         <div
