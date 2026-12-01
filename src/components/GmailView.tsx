@@ -65,6 +65,7 @@ import type {
 } from "../types";
 import { getLocalDateString } from "../utils/date";
 import { PillFilterBar } from "./PillFilterBar";
+import AnimatedList from "./AnimatedList";
 import type { AddressEntry } from "./AddressBookModal";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { RichTextEditor } from "./RichTextEditor";
@@ -147,14 +148,29 @@ function formatDateFriendlyEs(dateStr: string): string {
   return `${NOMBRES_DIA[dateObj.getDay()]} ${String(d).padStart(2, "0")} de ${MESES[m - 1]} de ${y}`;
 }
 
+// Misma extracción de componentes de fecha LOCALES (no un slice crudo del string ISO) que ya usa
+// formatFullDate más abajo — un ítem guardado con hora de la noche (ej. 21hs Argentina) puede caer
+// medianoche pasada en UTC, y ahí el string ISO completo ya dice el día SIGUIENTE; sin pasarlo por
+// `new Date(...)` y leer sus componentes locales, un ítem de "hoy a la noche" terminaba cayendo en
+// la casilla de "mañana" del calendario (apareciendo en el día equivocado).
+function dateKeyOf(raw: string): string {
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 // Un ítem aparece en un día si cae justo esa fecha, o — para lo que se repite cada semana en un
 // día fijo, como una clase de la facultad — si ese día cae en la semana (sin fecha puntual, los
 // ítems quedan siempre visibles, como las notas o los menúes de comida).
 function itemMatchesDate(item: AttachableItem, dateStr: string, dName: string): boolean {
-  if (item.date) return item.date.slice(0, 10) === dateStr;
+  if (item.date) return dateKeyOf(item.date) === dateStr;
   if (item.recurringDay) return item.recurringDay === dName;
   return true;
 }
+
+// Id especial para el filtro extra "Todo" del picker de adjuntar (a la derecha de las categorías
+// reales) — combina los ítems de TODAS las categorías del día elegido en una sola lista.
+const ATTACH_ALL_ID = "__todos__";
 
 interface AttachCategory {
   id: string;
@@ -844,15 +860,22 @@ export default function GmailView({
     return categories;
   }, [turnosCompromisos, quickNotes, detailedPayments, materiasInfo, examenes, horarios, tasks, medicalRecords, meals]);
 
-  const activeAttachCategory = attachCategories.find((c) => c.id === attachCategoryId) || attachCategories[0];
+  const isAttachAllMode = attachCategoryId === ATTACH_ALL_ID;
+  const activeAttachCategory = isAttachAllMode
+    ? undefined
+    : attachCategories.find((c) => c.id === attachCategoryId) || attachCategories[0];
   // Mismo patrón que selectedDateStr en HomeView.tsx: sin selección propia, el día "elegido" es hoy.
   const effectiveAttachDate = attachSelectedDate || getLocalDateString();
   const effectiveAttachDayName = dayNameOf(effectiveAttachDate);
 
+  // Cada ítem lleva el ícono de SU categoría de origen — en modo "Todo" se mezclan ítems de
+  // categorías distintas, así que no alcanza con el ícono de una sola activeAttachCategory.
   const itemsForSelectedDate = useMemo(() => {
-    if (!activeAttachCategory) return [];
-    return activeAttachCategory.items.filter((it) => itemMatchesDate(it, effectiveAttachDate, effectiveAttachDayName));
-  }, [activeAttachCategory, effectiveAttachDate, effectiveAttachDayName]);
+    const withIcon = isAttachAllMode
+      ? attachCategories.flatMap((cat) => cat.items.map((it) => ({ ...it, _icon: cat.icon })))
+      : (activeAttachCategory?.items || []).map((it) => ({ ...it, _icon: activeAttachCategory!.icon }));
+    return withIcon.filter((it) => itemMatchesDate(it, effectiveAttachDate, effectiveAttachDayName));
+  }, [isAttachAllMode, attachCategories, activeAttachCategory, effectiveAttachDate, effectiveAttachDayName]);
 
   // Para el puntito del calendario: si ALGUNA categoría tiene algo puntual ese día — a diferencia
   // del filtro de la derecha, acá no cuentan los ítems "siempre visibles" (notas, comidas, materias
@@ -861,7 +884,7 @@ export default function GmailView({
     (dateStr: string) => {
       const dName = dayNameOf(dateStr);
       return attachCategories.some((cat) =>
-        cat.items.some((it) => (it.date && it.date.slice(0, 10) === dateStr) || (it.recurringDay && it.recurringDay === dName))
+        cat.items.some((it) => (it.date && dateKeyOf(it.date) === dateStr) || (it.recurringDay && it.recurringDay === dName))
       );
     },
     [attachCategories]
@@ -1324,19 +1347,32 @@ export default function GmailView({
     </>
   );
 
-  const composeModal =
-    composeState &&
-    createPortal(
-      <div
-        className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4"
-        onClick={() => setComposeState(null)}
-      >
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className={`w-full sm:max-w-xl max-h-[92vh] sm:max-h-[85vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border force-solid-bg ${
-            darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
-          }`}
+  // Animación de apertura/cierre (fondo con fade + panel con pop) vía AnimatePresence — mismo
+  // mecanismo que ya usa mobileSidebarDrawer más abajo en este archivo: createPortal queda
+  // siempre montado, y es AnimatePresence quien recién desmonta el contenido después de que la
+  // transición de salida termina — antes, al pasar composeState a null, el modal desaparecía de
+  // golpe sin animar el cierre.
+  const composeModal = createPortal(
+    <AnimatePresence>
+      {composeState && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4"
+          onClick={() => setComposeState(null)}
         >
+          <motion.div
+            initial={{ opacity: 0, y: 24, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 24, scale: 0.97 }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full sm:max-w-xl max-h-[92vh] sm:max-h-[85vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border force-solid-bg ${
+              darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
+            }`}
+          >
           <div className={`flex items-center justify-between px-4 sm:px-6 py-4 border-b shrink-0 ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
             <h3 className="font-extrabold text-sm">
               {composeState.mode === "new" ? "Mensaje nuevo" : composeState.mode === "forward" ? "Reenviar" : "Responder"}
@@ -1433,28 +1469,38 @@ export default function GmailView({
               {isSending && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Enviar
             </button>
           </div>
-        </div>
-      </div>,
-      document.body
-    );
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>,
+    document.body
+  );
 
   // Picker de "Adjuntar de la app": mismo layout y estilo exactos que Calendario Unificado +
   // Agenda Central Integrada de Inicio (HomeView.tsx) — calendario a la izquierda, agenda del día
   // elegido a la derecha — con un único título para el conjunto ("Selector de Fechas e Información
   // a Compartir" en vez de los dos títulos originales) y las categorías de siempre como filtro.
-  const attachAppPickerModal =
-    attachAppPickerOpen &&
-    createPortal(
-      <div
-        className="fixed inset-0 z-[96] flex items-center justify-center bg-black/50 p-4"
-        onClick={() => setAttachAppPickerOpen(false)}
-      >
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className={`w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden rounded-3xl border force-solid-bg ${
-            darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
-          }`}
+  const attachAppPickerModal = createPortal(
+    <AnimatePresence>
+      {attachAppPickerOpen && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-[96] flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setAttachAppPickerOpen(false)}
         >
+          <motion.div
+            initial={{ opacity: 0, y: 16, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 16, scale: 0.97 }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-5xl max-h-[85vh] flex flex-col overflow-hidden rounded-3xl border force-solid-bg ${
+              darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
+            }`}
+          >
           <div className={`flex items-center justify-between px-5 py-4 border-b shrink-0 ${darkMode ? "border-zinc-800" : "border-slate-100"}`}>
             <h3 className="font-extrabold text-sm flex items-center gap-2">
               <Calendar className="w-4 h-4 text-primary" /> Selector de Fechas e Información a Compartir
@@ -1533,10 +1579,10 @@ export default function GmailView({
                 </div>
 
                 <div className="mt-5 pt-4 border-t border-zinc-800/10 dark:border-zinc-800/40">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-500 font-bold uppercase tracking-wider">
+                  <div className="flex items-center gap-x-2.5 gap-y-1 text-[10px] text-zinc-500 font-bold uppercase tracking-wider overflow-x-auto no-scrollbar">
                     {attachCategories.map((c) => (
-                      <span key={c.id} className="flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-primary" />
+                      <span key={c.id} className="flex items-center gap-1 shrink-0">
+                        <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />
                         <span>{c.label}</span>
                       </span>
                     ))}
@@ -1546,7 +1592,7 @@ export default function GmailView({
                         setAttachCalendarMonth(new Date());
                         setAttachSelectedDate(getLocalDateString());
                       }}
-                      className="text-primary hover:underline cursor-pointer font-bold lowercase normal-case"
+                      className="ml-auto pl-2 shrink-0 text-primary hover:underline cursor-pointer font-bold lowercase normal-case"
                     >
                       Ir a Hoy
                     </button>
@@ -1575,34 +1621,54 @@ export default function GmailView({
                 </div>
 
                 {attachCategories.length > 1 && (
-                  <PillFilterBar
-                    options={attachCategories.map((c) => ({ id: c.id, label: c.label }))}
-                    activeValue={activeAttachCategory?.id || attachCategories[0]?.id || ""}
-                    onChange={(id) => setAttachCategoryId(id)}
-                    layoutIdPrefix="attachCategoryFilter"
-                  />
+                  <div className="flex items-center gap-2">
+                    <PillFilterBar
+                      options={attachCategories.map((c) => ({ id: c.id, label: c.label }))}
+                      activeValue={isAttachAllMode ? "" : activeAttachCategory?.id || attachCategories[0]?.id || ""}
+                      onChange={(id) => setAttachCategoryId(id)}
+                      layoutIdPrefix="attachCategoryFilter"
+                      className="flex-1 min-w-0"
+                    />
+                    {/* Filtro extra, deliberadamente con otra forma (contorno, no la píldora
+                        deslizante de arriba) para que se note que es un control aparte: no es
+                        "una categoría más", es "todas juntas". */}
+                    <button
+                      type="button"
+                      onClick={() => setAttachCategoryId(ATTACH_ALL_ID)}
+                      className={`shrink-0 px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase tracking-wide border transition-colors cursor-pointer ${
+                        isAttachAllMode
+                          ? "border-primary bg-primary text-white dark:text-blue-950"
+                          : "border-slate-300 dark:border-zinc-700 text-slate-500 dark:text-zinc-400 hover:border-primary/60 hover:text-primary"
+                      }`}
+                    >
+                      Todo
+                    </button>
+                  </div>
                 )}
 
-                <div className="flex-1 overflow-y-auto space-y-2 pr-0.5" style={{ maxHeight: "390px" }}>
-                  {itemsForSelectedDate.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center py-14 text-center">
-                      <p className="text-slate-400 dark:text-zinc-500 text-xs font-semibold max-w-sm italic">
-                        {activeAttachCategory ? "Nada para compartir acá este día." : "Todavía no hay nada guardado en ninguna sección."}
-                      </p>
-                    </div>
-                  ) : (
-                    itemsForSelectedDate.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => insertAttachableItem(item)}
-                        className="w-full p-3.5 rounded-2xl border transition-all flex items-start gap-3 cursor-pointer text-left border-zinc-200 dark:border-zinc-800 bg-white dark:bg-black/85 hover:bg-zinc-50 dark:hover:bg-zinc-900"
-                      >
-                        {activeAttachCategory && (
-                          <div className="p-2 bg-primary/10 text-primary rounded-xl shrink-0">
-                            <activeAttachCategory.icon className="w-4 h-4" />
-                          </div>
-                        )}
+                {itemsForSelectedDate.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-14 text-center">
+                    <p className="text-slate-400 dark:text-zinc-500 text-xs font-semibold max-w-sm italic">
+                      {attachCategories.length > 0 ? "Nada para compartir acá este día." : "Todavía no hay nada guardado en ninguna sección."}
+                    </p>
+                  </div>
+                ) : (
+                  // Hasta 3 ítems a la vista, scroll propio sin barra visible y con el mismo
+                  // degradé de aparición/desaparición que ya usan las listas de Académico/Salud/
+                  // Comidas (AnimatedList con showGradients, acá en vez del contenedor manual).
+                  <AnimatedList
+                    items={itemsForSelectedDate}
+                    showGradients={true}
+                    enableArrowNavigation={true}
+                    displayScrollbar={false}
+                    onItemSelect={(item) => insertAttachableItem(item)}
+                    className="max-h-[240px]"
+                    style={{ "--gradient-color": darkMode ? "#18181b" : "#ffffff" } as React.CSSProperties}
+                    renderItem={(item) => (
+                      <div className="w-full p-3.5 rounded-2xl border transition-all flex items-start gap-3 cursor-pointer text-left border-zinc-200 dark:border-zinc-800 bg-white dark:bg-black/85 hover:bg-zinc-50 dark:hover:bg-zinc-900">
+                        <div className="p-2 bg-primary/10 text-primary rounded-xl shrink-0">
+                          <item._icon className="w-4 h-4" />
+                        </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
                             <p className="font-extrabold text-xs truncate">{item.title}</p>
@@ -1620,17 +1686,19 @@ export default function GmailView({
                           </div>
                           <p className="text-[11px] text-slate-400 dark:text-zinc-500 mt-1 truncate">{item.subtitle}</p>
                         </div>
-                      </button>
-                    ))
-                  )}
-                </div>
+                      </div>
+                    )}
+                  />
+                )}
               </div>
             </div>
           </div>
-        </div>
-      </div>,
-      document.body
-    );
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>,
+    document.body
+  );
 
   // El drawer de carpetas en mobile se deja traslúcido (glass), no force-solid-bg: es un panel
   // flotante por encima del contenido (igual que el drawer de carpetas de NotesView.tsx), no una
