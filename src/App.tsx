@@ -29,6 +29,7 @@ const MealsView = lazy(() => import("./components/MealsView"));
 const FinanceView = lazy(() => import("./components/FinanceView"));
 const AppointmentsView = lazy(() => import("./components/AppointmentsView"));
 const HealthView = lazy(() => import("./components/HealthView"));
+const GmailView = lazy(() => import("./components/GmailView"));
 import { NotesView } from "./components/NotesView";
 import { EventsView } from "./components/EventsView";
 import { AsciiSectionSkeleton } from "./components/AsciiSectionSkeleton";
@@ -3059,7 +3060,9 @@ export default function App() {
                 />
               )}
 
-              {currentTab === "notes" && activeSubTab !== "events" && (
+              {currentTab === "notes" && activeSubTab === "gmail" && <GmailView darkMode={darkMode} />}
+
+              {currentTab === "notes" && activeSubTab !== "events" && activeSubTab !== "gmail" && (
                 <NotesView
                   userId={user?.email || ""}
                   darkMode={darkMode}
