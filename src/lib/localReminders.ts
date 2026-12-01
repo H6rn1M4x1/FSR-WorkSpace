@@ -117,7 +117,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (oneDayBefore > now) {
       planned.push({
         id: stableId(`turno:${tc.id}:1d`),
-        title: "📅 Mañana (Turnos)",
+        title: "Mañana (Turnos)",
         body: `${tc.descripcion}${lugarPart} mañana a las ${time}hs${doctorPart}.`,
         at: oneDayBefore,
       });
@@ -128,7 +128,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (twoHoursBefore > now) {
       planned.push({
         id: stableId(`turno:${tc.id}:2h`),
-        title: "⏰ Recordatorio (Turnos)",
+        title: "Recordatorio (Turnos)",
         body: `${tc.descripcion}${lugarPart} el ${date} a las ${time}hs${doctorPart}.`,
         at: twoHoursBefore,
       });
@@ -139,7 +139,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (thirtyMinBefore > now) {
       planned.push({
         id: stableId(`turno:${tc.id}:30m`),
-        title: "🔔 En 30 minutos (Turnos)",
+        title: "En 30 minutos (Turnos)",
         body: `${tc.descripcion}${lugarPart} en 30 minutos${doctorPart}.`,
         at: thirtyMinBefore,
       });
@@ -149,7 +149,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (!anyFired) {
       planned.push({
         id: stableId(`turno:${tc.id}:ya`),
-        title: "⏰ Recordatorio (Turnos)",
+        title: "Recordatorio (Turnos)",
         body: `${tc.descripcion}${lugarPart} el ${date} a las ${time}hs${doctorPart}.`,
         at: new Date(now.getTime() + 5000),
       });
@@ -169,7 +169,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (oneDayBefore > now) {
       planned.push({
         id: stableId(`examen:${ex.id}:1d`),
-        title: "📅 Mañana (Universidad)",
+        title: "Mañana (Universidad)",
         body: `Examen de ${ex.materia}${aulaPart} mañana a las ${time}hs.`,
         at: oneDayBefore,
       });
@@ -180,7 +180,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (twoHoursBefore > now) {
       planned.push({
         id: stableId(`examen:${ex.id}:2h`),
-        title: "⏰ Recordatorio (Universidad)",
+        title: "Recordatorio (Universidad)",
         body: `Examen de ${ex.materia}${aulaPart} el ${date} a las ${time}hs.`,
         at: twoHoursBefore,
       });
@@ -191,7 +191,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (thirtyMinBefore > now) {
       planned.push({
         id: stableId(`examen:${ex.id}:30m`),
-        title: "🔔 En 30 minutos (Universidad)",
+        title: "En 30 minutos (Universidad)",
         body: `Examen de ${ex.materia}${aulaPart} en 30 minutos.`,
         at: thirtyMinBefore,
       });
@@ -201,7 +201,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (!anyFired) {
       planned.push({
         id: stableId(`examen:${ex.id}:ya`),
-        title: "⏰ Recordatorio (Universidad)",
+        title: "Recordatorio (Universidad)",
         body: `Examen de ${ex.materia}${aulaPart} el ${date} a las ${time}hs.`,
         at: new Date(now.getTime() + 5000),
       });
@@ -218,7 +218,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (dayBefore > now) {
       planned.push({
         id: stableId(`pago:${p.id}:1d`),
-        title: "💵 Mañana vence (Finanzas)",
+        title: "Mañana vence (Finanzas)",
         body: `Mañana vence: ${p.descripcion} - ${montoTxt}.`,
         at: dayBefore,
       });
@@ -227,7 +227,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (dueAt > now) {
       planned.push({
         id: stableId(`pago:${p.id}`),
-        title: "💵 Recordatorio (Finanzas)",
+        title: "Recordatorio (Finanzas)",
         body: `Hoy vence: ${p.descripcion} - ${montoTxt}.`,
         at: dueAt,
       });
@@ -244,7 +244,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (dayBefore > now) {
       planned.push({
         id: stableId(`comida:${o.id}:1d`),
-        title: "🍽️ Mañana (Comidas)",
+        title: "Mañana (Comidas)",
         body: `Mañana tenés planificado: ${nombrePlato}.`,
         at: dayBefore,
       });
@@ -253,7 +253,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (dayAt > now) {
       planned.push({
         id: stableId(`comida:${o.id}`),
-        title: "🍽️ Recordatorio (Comidas)",
+        title: "Recordatorio (Comidas)",
         body: `Hoy tenés planificado: ${nombrePlato}.`,
         at: dayAt,
       });
@@ -281,7 +281,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (dayBefore > now) {
       planned.push({
         id: stableId(`salud:${med.id}:1d`),
-        title: "💊 Mañana (Salud)",
+        title: "Mañana (Salud)",
         body: `${nombre} se termina mañana o pasado — te queda poco más de un día de stock.`,
         at: dayBefore,
       });
@@ -290,7 +290,7 @@ function buildPlannedNotifications(data: LocalRemindersData, now: Date): Planned
     if (dayAt > now) {
       planned.push({
         id: stableId(`salud:${med.id}`),
-        title: "💊 Recordatorio (Salud)",
+        title: "Recordatorio (Salud)",
         body: `${nombre} se termina hoy o mañana — te queda menos de un día de stock.`,
         at: dayAt,
       });
