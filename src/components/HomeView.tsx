@@ -155,6 +155,11 @@ interface HomeViewProps {
     category: "turno" | "finanzas" | "universidad" | "salud" | "comidas",
     date?: string,
   ) => void;
+  /** Avisa hacia arriba cada vez que cambia la fecha fijada en el filtro del calendario de
+   *  Inicio (o que se limpia, null) — para que el "+" de la barra inferior (TopNavbar, fuera de
+   *  este componente) también pueda precargarla al agregar algo estando parado en Inicio, igual
+   *  que ya hace el botón "Agendar" de acá adentro. */
+  onSelectedDateChange?: (date: string | null) => void;
   /** Navega a la pestaña real de la categoría elegida y le pide que abra directo el formulario
    *  de EDICIÓN de ese ítem puntual — usado por el botón de lápiz en cada tarjeta de la Agenda. */
   onQuickEdit?: (
@@ -199,6 +204,7 @@ export default function HomeView({
   onAddNote,
   onEditNote,
   onQuickAdd,
+  onSelectedDateChange,
   onQuickEdit,
 }: HomeViewProps) {
   const homeUserId = user?.email || userProfile?.email || "hernanmaximiliano10@gmail.com";
@@ -293,6 +299,10 @@ export default function HomeView({
     const withOffset = new Date(local.getTime() - offset * 60 * 1000);
     return withOffset.toISOString().split("T")[0];
   });
+
+  useEffect(() => {
+    onSelectedDateChange?.(selectedCalendarDate);
+  }, [selectedCalendarDate, onSelectedDateChange]);
 
   // Menú desplegable del botón "Agendar" (reemplaza a "Probar Aviso"/"Push Activo").
   const [quickAddMenuOpen, setQuickAddMenuOpen] = useState(false);

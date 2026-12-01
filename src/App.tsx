@@ -193,6 +193,9 @@ export default function App() {
   // categoría dos veces seguidas.
   const [quickAddNonce, setQuickAddNonce] = useState<number | undefined>(undefined);
   const [quickAddDate, setQuickAddDate] = useState<string | undefined>(undefined);
+  // Espeja la fecha fijada en el filtro del calendario de Inicio (HomeView la reporta acá vía
+  // onSelectedDateChange) para que el "+" de TopNavbar también pueda precargarla.
+  const [homeSelectedDate, setHomeSelectedDate] = useState<string | null>(null);
   const [subPanelRows, setSubPanelRows] = useState<NavPanelRow[] | null>(null);
   const [darkMode, setDarkMode] = useState<boolean>(() => AestheticStorageService.getDarkMode());
   const [backgroundStyle, setBackgroundStyle] = useState<"dither" | "pixelblast" | "plasma">(() => AestheticStorageService.getBackgroundStyle());
@@ -2672,6 +2675,7 @@ export default function App() {
           doctors={doctors}
           medicalRecords={medicalRecords}
           onQuickAdd={handleQuickAdd}
+          homeSelectedDate={homeSelectedDate}
           backgroundStyle={backgroundStyle}
           setBackgroundStyle={setBackgroundStyle}
           themeColor={themeColor}
@@ -2846,6 +2850,7 @@ export default function App() {
                   onAddNote={handleAddQuickNote}
                   onEditNote={handleEditQuickNote}
                   onQuickAdd={handleQuickAdd}
+                  onSelectedDateChange={setHomeSelectedDate}
                   onQuickEdit={handleQuickEdit}
                 />
               )}

@@ -26,7 +26,8 @@ import { ConfirmationModal } from "./ConfirmationModal";
 import { DetailModal, DetailBlock, DetailBlockGrid } from "./DetailModal";
 import { PaymentIconGlyph } from "./PaymentIconGlyph";
 import { getEffectivePaymentIconId } from "../utils/paymentIcons";
-import { PaymentMethodCardResolved, PaymentMethodCardGallery } from "./PaymentMethodPicker";
+import { PaymentMethodCardResolved, PaymentMethodCardGallery, describeCard } from "./PaymentMethodPicker";
+import { usePaymentMethods } from "../hooks/usePaymentMethods";
 import {
   DollarSign,
   TrendingUp,
@@ -686,6 +687,10 @@ export default function FinanceView({
 }: FinanceViewProps) {
   const { isSharedOut, sharedOutWith } = makeSharedOutHelpers(itemsIShared);
   const { showToast } = useToast();
+  // Se usa en los renderItem de las listas de Pendientes/Pagados para saber, pago por pago, si
+  // conQuePagar todavía resuelve a una tarjeta real de la billetera (ver nota junto a cada
+  // payment-overlap-strip-wrap más abajo).
+  const { cards: paymentMethodCards } = usePaymentMethods(userEmail || "hernanmaximiliano10@gmail.com");
   const [expandedPaymentId, setExpandedPaymentId] = useState<string | null>(null);
   const [tasasData, setTasasData] = useState<TasaData[]>([]);
   const [calcBanco, setCalcBanco] = useState("");
@@ -2505,6 +2510,12 @@ export default function FinanceView({
                           className="max-h-[350px]"
                           renderItem={(p) => {
                             const isExpanded = expandedPaymentId === p.id;
+                            // p.conQuePagar puede ser un texto que ya no matchea ninguna
+                            // tarjeta de la billetera (tarjeta borrada, o método viejo tipeado a
+                            // mano) — ver nota junto al wrapper de abajo.
+                            const resolvedPaymentCard = p.conQuePagar
+                              ? paymentMethodCards.find((c) => describeCard(c) === p.conQuePagar)
+                              : undefined;
                             return (
                               <div
                                 key={p.id}
@@ -2602,7 +2613,7 @@ export default function FinanceView({
                                   </div>
                                 </div>
 
-                                {p.conQuePagar && (
+                                {resolvedPaymentCard && (
                                   <div className="-mt-7 payment-overlap-strip-wrap" onClick={(e) => e.stopPropagation()}>
                                     <PaymentMethodCardResolved
                                       userId={userEmail || "hernanmaximiliano10@gmail.com"}
@@ -2778,6 +2789,12 @@ export default function FinanceView({
                           className="max-h-[350px]"
                           renderItem={(p) => {
                             const isExpanded = expandedPaymentId === p.id;
+                            // p.conQuePagar puede ser un texto que ya no matchea ninguna
+                            // tarjeta de la billetera (tarjeta borrada, o método viejo tipeado a
+                            // mano) — ver nota junto al wrapper de abajo.
+                            const resolvedPaymentCard = p.conQuePagar
+                              ? paymentMethodCards.find((c) => describeCard(c) === p.conQuePagar)
+                              : undefined;
                             return (
                               <div
                                 key={p.id}
@@ -2867,7 +2884,7 @@ export default function FinanceView({
                                   </div>
                                 </div>
 
-                                {p.conQuePagar && (
+                                {resolvedPaymentCard && (
                                   <div className="-mt-7 payment-overlap-strip-wrap" onClick={(e) => e.stopPropagation()}>
                                     <PaymentMethodCardResolved
                                       userId={userEmail || "hernanmaximiliano10@gmail.com"}
