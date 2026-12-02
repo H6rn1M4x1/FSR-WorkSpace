@@ -9,8 +9,6 @@ interface SectionTransitionProps {
   children: ReactNode;
   /** Cuánto se muestra el esqueleto antes de decodificar el contenido real. */
   durationMs?: number;
-  /** Se reenvía al wrapper real de AsciiReveal (ver abajo) — p. ej. para propagar alto. */
-  className?: string;
 }
 
 // Dispara el efecto "decode" de ascii-reveal de forma explícita (prop loading), sin depender de
@@ -19,7 +17,7 @@ interface SectionTransitionProps {
 // DURANTE el render (comparando contra un ref), no en un useEffect, para que el esqueleto ya esté
 // activo en el primer pintado del bloque nuevo — si se hiciera en un efecto, se vería el contenido
 // anterior un instante antes de recién ahí esconderlo.
-export function SectionTransition({ transitionKey, skeleton, children, durationMs = 600, className }: SectionTransitionProps) {
+export function SectionTransition({ transitionKey, skeleton, children, durationMs = 600 }: SectionTransitionProps) {
   const [loading, setLoading] = useState(true);
   const prevKeyRef = useRef(transitionKey);
   if (prevKeyRef.current !== transitionKey) {
@@ -33,7 +31,7 @@ export function SectionTransition({ transitionKey, skeleton, children, durationM
   }, [loading, transitionKey, durationMs]);
 
   return (
-    <AsciiReveal preset="decode" duration="fast" loading={loading} className={className}>
+    <AsciiReveal preset="decode" duration="fast" loading={loading}>
       {loading ? skeleton : children}
     </AsciiReveal>
   );
