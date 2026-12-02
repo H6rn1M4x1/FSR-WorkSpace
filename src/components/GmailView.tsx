@@ -771,6 +771,52 @@ export default function GmailView({
   // quieto también mientras este drawer lateral está abierto, sin pisar el bloqueo del compose.
   useLockBodyScroll(sidebarDrawerOpen);
 
+  // Alto real del bloque de mensajes (mobile), MEDIDO en vez de propagado por flex/min-h-full a
+  // través de componentes compartidos (motion.div de App.tsx, SectionTransition/AsciiReveal — eso
+  // no anduvo). Mismo mecanismo que navbarHeight en App.tsx: getBoundingClientRect + remedidas.
+  // cardTop es la posición actual del card en el viewport; cardHeight es el espacio real desde ahí
+  // hasta justo encima del menú inferior — el padding-bottom de <main> YA reserva exactamente ese
+  // espacio (ver App.tsx), así que no hace falta conocer navbarHeight acá, solo leerlo de vuelta
+  // desde el DOM. El drawer lateral usa ESTE MISMO valor (ver mobileSidebarDrawer) para quedar
+  // pixel-idéntico en tamaño y posición, en vez de reconstruir la cuenta por su lado.
+  const mobileCardRef = useRef<HTMLDivElement>(null);
+  const [cardMetrics, setCardMetrics] = useState<{ top: number; height: number } | null>(null);
+
+  useEffect(() => {
+    if (!isMobile) return;
+    const measure = () => {
+      const card = mobileCardRef.current;
+      const wrapper = card?.parentElement;
+      const mainEl = card?.closest("main");
+      if (!card || !wrapper || !mainEl) return;
+      const mainRect = mainEl.getBoundingClientRect();
+      const mainPaddingBottom = parseFloat(getComputedStyle(mainEl).paddingBottom) || 0;
+      const wrapperPaddingBottom = parseFloat(getComputedStyle(wrapper).paddingBottom) || 0;
+      const safeBottom = mainRect.bottom - mainPaddingBottom - wrapperPaddingBottom;
+      const top = card.getBoundingClientRect().top;
+      const height = Math.max(240, safeBottom - top);
+      setCardMetrics((prev) => (prev && prev.top === top && prev.height === height ? prev : { top, height }));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("orientationchange", measure);
+    const ro = new ResizeObserver(measure);
+    if (mobileCardRef.current) ro.observe(mobileCardRef.current);
+    const mainEl = mobileCardRef.current?.closest("main");
+    if (mainEl) ro.observe(mainEl);
+    // El padding-bottom de <main> depende de navbarHeight (App.tsx), que termina de asentarse un
+    // instante después del primer render — un par de remedidas diferidas alcanza para capturarlo.
+    const t1 = setTimeout(measure, 150);
+    const t2 = setTimeout(measure, 450);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("orientationchange", measure);
+      ro.disconnect();
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [isMobile, selectedId]);
+
   const userLabelFolders: FolderEntry[] = useMemo(
     () =>
       labels
@@ -1897,14 +1943,17 @@ export default function GmailView({
               animate={{ x: 0 }}
               exit={{ x: "-110%" }}
               transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.8 }}
-              // Mismo tamaño, forma y posición EXACTOS que el bloque de mensajes de atrás
-              // (OUTER_GLASS + su wrapper "px-3 pt-1 pb-6" más abajo): left-3/right-3/top-1/
-              // bottom-6 (no un ancho propio tipo w-[72vw]) y rounded-[2rem]/p-2.5 (no rounded-3xl/
-              // p-4) — así ocupa el mismo rectángulo en vez de un drawer angosto aparte. El
-              // z-index alto lo deja por encima de la barra de navegación inferior si se solapan.
-              className={`fixed left-3 right-3 top-1 bottom-6 z-[151] rounded-[2rem] border p-2.5 overflow-y-auto shadow-2xl force-solid-bg ${
+              // Mismo tamaño y posición EXACTOS que el bloque de mensajes de atrás: top/height se
+              // toman de cardMetrics (medido más arriba sobre ese bloque), no de clases estáticas
+              // — así el drawer nunca se solapa con el menú inferior en ningún dispositivo, sea
+              // alto o bajo, y queda pixel-idéntico al card en vez de una aproximación. El scroll
+              // interno (overflow-y-auto) cubre el caso de que las categorías no entren. Mientras
+              // cardMetrics todavía no se midió (instante inicial), cae a un valor estático
+              // equivalente al de antes como red de contención.
+              className={`fixed left-3 right-3 z-[151] rounded-[2rem] border p-2.5 overflow-y-auto shadow-2xl force-solid-bg ${
                 darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
               }`}
+              style={cardMetrics ? { top: cardMetrics.top, height: cardMetrics.height } : { top: 4, bottom: 24 }}
             >
               <div className="flex justify-end mb-2">
                 <button
@@ -1925,18 +1974,20 @@ export default function GmailView({
     );
 
   if (isMobile) {
-    // Alto dinámico (solo en la lista, no en el lector): el bloque entero debe llegar siempre
-    // hasta justo encima del menú inferior, sin importar cuántos correos haya. min-h-full acá
-    // se apoya en la cadena de arriba (motion.div + SectionTransition en App.tsx, ambos con
-    // min-h-full condicionado a mobile+Gmail) — nunca en un calc() a ciegas, porque el alto real
-    // disponible varía (navbarHeight es dinámico, ver App.tsx). En el lector se deja el alto
-    // natural de siempre: forzarlo ahí dejaría un hueco vacío debajo de un mail corto.
+    // Alto medido (no propagado por flex): el card recibe un alto explícito en px, calculado en
+    // cardMetrics más arriba, que llega siempre hasta justo encima del menú inferior sin importar
+    // el tamaño real del dispositivo. Se aplica siempre (lista Y lector), así el bloque nunca
+    // cambia de tamaño al abrir un mail, y el drawer lateral (mismo cardMetrics) queda idéntico.
     return (
-      <div className={`animate-fade-in px-3 pt-1 pb-6 ${!selectedId ? "min-h-full flex flex-col" : ""}`}>
-        <div className={`${OUTER_GLASS(darkMode)} ${!selectedId ? "flex-1 flex flex-col min-h-0" : ""}`}>
+      <div className="animate-fade-in px-3 pt-1 pb-6">
+        <div
+          ref={mobileCardRef}
+          className={`${OUTER_GLASS(darkMode)} flex flex-col`}
+          style={cardMetrics ? { height: cardMetrics.height } : undefined}
+        >
           {header}
           {selectedId ? (
-            <div className={`${PANEL(darkMode)} p-4`}>
+            <div className={`${PANEL(darkMode)} flex-1 min-h-0 overflow-y-auto p-4`}>
               <button
                 type="button"
                 onClick={() => {
