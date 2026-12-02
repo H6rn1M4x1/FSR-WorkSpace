@@ -1365,14 +1365,18 @@ export default function GmailView({
         // "Cargar más" va DENTRO de esa misma lista (último ítem), no como botón aparte debajo del
         // contenedor con scroll — así solo se ve al llegar al final de lo ya cargado, en vez de
         // quedar siempre visible justo debajo de la ventana recortada de 5 ítems.
-        <div className="px-0.5">
+        <div className="px-0.5 h-full flex flex-col min-h-0">
           <AnimatedList
             items={nextPageToken ? [...messages, "LOAD_MORE" as const] : messages}
             showGradients={true}
             enableArrowNavigation={false}
             displayScrollbar={false}
-            className="max-h-[420px]"
-            style={{ "--gradient-color": darkMode ? "#18181b" : "#ffffff" } as React.CSSProperties}
+            className="h-full"
+            // Sin tope de 420px acá: el contenedor ya llega con el alto real disponible (ver el
+            // comentario en el wrapper mobile más abajo en este archivo), así que --scroll-list-
+            // max-height en "none" deja que AnimatedList.css use ese alto real en vez de su tope
+            // fijo de siempre (que sigue aplicando, sin cambios, en el resto de la app).
+            style={{ "--gradient-color": darkMode ? "#18181b" : "#ffffff", "--scroll-list-max-height": "none" } as React.CSSProperties}
             renderItem={(item) =>
               item === "LOAD_MORE" ? (
                 <button
@@ -1893,12 +1897,12 @@ export default function GmailView({
               animate={{ x: 0 }}
               exit={{ x: "-110%" }}
               transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.8 }}
-              // Mismos márgenes verticales que el wrapper del card principal (OUTER_GLASS, más
-              // abajo: "px-3 pt-1 pb-6") — top-1/bottom-6 en vez de top-3/bottom-3, para que el
-              // drawer ocupe el mismo alto que "el bloque de atrás" en vez de un recorte propio
-              // distinto. El z-index alto (no el tamaño) es lo que lo deja por encima de la barra
-              // de navegación inferior si llega a superponerse con ella.
-              className={`fixed left-3 top-1 bottom-6 z-[151] w-[72vw] max-w-[280px] rounded-3xl border p-4 overflow-y-auto shadow-2xl force-solid-bg ${
+              // Mismo tamaño, forma y posición EXACTOS que el bloque de mensajes de atrás
+              // (OUTER_GLASS + su wrapper "px-3 pt-1 pb-6" más abajo): left-3/right-3/top-1/
+              // bottom-6 (no un ancho propio tipo w-[72vw]) y rounded-[2rem]/p-2.5 (no rounded-3xl/
+              // p-4) — así ocupa el mismo rectángulo en vez de un drawer angosto aparte. El
+              // z-index alto lo deja por encima de la barra de navegación inferior si se solapan.
+              className={`fixed left-3 right-3 top-1 bottom-6 z-[151] rounded-[2rem] border p-2.5 overflow-y-auto shadow-2xl force-solid-bg ${
                 darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
               }`}
             >
@@ -1921,9 +1925,15 @@ export default function GmailView({
     );
 
   if (isMobile) {
+    // Alto dinámico (solo en la lista, no en el lector): el bloque entero debe llegar siempre
+    // hasta justo encima del menú inferior, sin importar cuántos correos haya. min-h-full acá
+    // se apoya en la cadena de arriba (motion.div + SectionTransition en App.tsx, ambos con
+    // min-h-full condicionado a mobile+Gmail) — nunca en un calc() a ciegas, porque el alto real
+    // disponible varía (navbarHeight es dinámico, ver App.tsx). En el lector se deja el alto
+    // natural de siempre: forzarlo ahí dejaría un hueco vacío debajo de un mail corto.
     return (
-      <div className="animate-fade-in px-3 pt-1 pb-6">
-        <div className={OUTER_GLASS(darkMode)}>
+      <div className={`animate-fade-in px-3 pt-1 pb-6 ${!selectedId ? "min-h-full flex flex-col" : ""}`}>
+        <div className={`${OUTER_GLASS(darkMode)} ${!selectedId ? "flex-1 flex flex-col min-h-0" : ""}`}>
           {header}
           {selectedId ? (
             <div className={`${PANEL(darkMode)} p-4`}>
@@ -1941,7 +1951,7 @@ export default function GmailView({
               {reader}
             </div>
           ) : (
-            <div className={`${PANEL(darkMode)} overflow-hidden`}>{list}</div>
+            <div className={`${PANEL(darkMode)} flex-1 min-h-0 overflow-hidden`}>{list}</div>
           )}
         </div>
         {composeModal}

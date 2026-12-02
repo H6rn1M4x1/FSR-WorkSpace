@@ -2809,6 +2809,11 @@ export default function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                // min-h-full solo para Gmail en mobile: así GmailView puede estirar su bloque de
+                // mensajes hasta el fondo real disponible (ver SectionTransition más abajo y el
+                // propio GmailView). El resto de las pestañas sigue con su alto natural de
+                // siempre — esta clase no fuerza nada si nadie pide min-h-full/flex-1 más adentro.
+                className={isMobile && currentTab === "notes" && activeSubTab === "gmail" ? "min-h-full" : undefined}
               >
             <Suspense fallback={<AsciiSectionSkeleton tab={currentTab} darkMode={darkMode} />}>
             {/* Esqueleto ascii por bloque al cambiar de sección, vía SectionTransition (ver
@@ -2819,6 +2824,7 @@ export default function App() {
             <SectionTransition
               transitionKey={sectionTransitionKey}
               skeleton={<AsciiSectionSkeleton tab={currentTab} darkMode={darkMode} />}
+              className={isMobile && currentTab === "notes" && activeSubTab === "gmail" ? "min-h-full" : undefined}
             >
               <>
               {currentTab === "home" && (
