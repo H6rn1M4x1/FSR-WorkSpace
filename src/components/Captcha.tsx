@@ -163,7 +163,10 @@ export default function Captcha({ onVerify, darkMode = true }: CaptchaProps) {
     <div className="w-full flex flex-col items-center justify-center">
       {!loadFailed ? (
         <div className="w-full flex flex-col items-center gap-1.5">
-          <div className="w-full min-h-[65px] flex items-center justify-center">
+          {/* rounded-xl + overflow-hidden acá (no en containerRef) para que recorte visualmente
+              las esquinas del iframe que inyecta Turnstile — el widget en sí no tiene forma de
+              pedirle bordes redondeados propios, así que se logra recortando desde afuera. */}
+          <div className="w-full min-h-[65px] rounded-xl overflow-hidden flex items-center justify-center">
             <div ref={containerRef} className="w-full flex justify-center" />
           </div>
           {verifying && (
