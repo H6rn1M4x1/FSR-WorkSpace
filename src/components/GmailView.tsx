@@ -1893,12 +1893,12 @@ export default function GmailView({
               animate={{ x: 0 }}
               exit={{ x: "-110%" }}
               transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.8 }}
-              // Mismos márgenes verticales que el wrapper del card principal (OUTER_GLASS, más
-              // abajo: "px-3 pt-1 pb-6") — top-1/bottom-6 en vez de top-3/bottom-3, para que el
-              // drawer ocupe el mismo alto que "el bloque de atrás" en vez de un recorte propio
-              // distinto. El z-index alto (no el tamaño) es lo que lo deja por encima de la barra
-              // de navegación inferior si llega a superponerse con ella.
-              className={`fixed left-3 top-1 bottom-6 z-[151] w-[72vw] max-w-[280px] rounded-3xl border p-4 overflow-y-auto shadow-2xl force-solid-bg ${
+              // Mismo tamaño, forma y posición EXACTOS que el bloque de mensajes de atrás
+              // (OUTER_GLASS + su wrapper "px-3 pt-1 pb-6" más abajo): left-3/right-3/top-1/
+              // bottom-6 (no un ancho propio tipo w-[72vw]) y rounded-[2rem]/p-2.5 (no rounded-3xl/
+              // p-4) — así ocupa el mismo rectángulo en vez de un drawer angosto aparte. El
+              // z-index alto lo deja por encima de la barra de navegación inferior si se solapan.
+              className={`fixed left-3 right-3 top-1 bottom-6 z-[151] rounded-[2rem] border p-2.5 overflow-y-auto shadow-2xl force-solid-bg ${
                 darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
               }`}
             >
