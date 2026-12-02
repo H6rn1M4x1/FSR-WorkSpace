@@ -3251,15 +3251,19 @@ export default function HealthView({
   });
 
   // Filtered Blood Pressure / Health Logs
-  const filteredBpLogs = (bpLogs || []).filter((log) => {
-    const patientName = log.patient || "Hernan";
-    const matchesSearch = patientName
-      .toLowerCase()
-      .includes(bpSearchQuery.toLowerCase());
-    const matchesPatient =
-      bpFilterPatient === "Todos" || patientName === bpFilterPatient;
-    return matchesSearch && matchesPatient;
-  });
+  const filteredBpLogs = (bpLogs || [])
+    .filter((log) => {
+      const patientName = log.patient || "Hernan";
+      const matchesSearch = patientName
+        .toLowerCase()
+        .includes(bpSearchQuery.toLowerCase());
+      const matchesPatient =
+        bpFilterPatient === "Todos" || patientName === bpFilterPatient;
+      return matchesSearch && matchesPatient;
+    })
+    // Más reciente arriba, más antigua abajo — bpLogs en sí no viene ordenado (orden de carga/
+    // creación en Firestore), así que hay que ordenarlo acá explícitamente por fecha.
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
   // Registra las sub-pestañas de Control Clínico (y, si corresponde, las de Medicamentos), o las
   // de Deporte y Alimentación, en el navbar superior, para que crezcan dentro de la misma cápsula

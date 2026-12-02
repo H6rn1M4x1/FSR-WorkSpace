@@ -13,7 +13,6 @@ import {
   Search,
   Menu,
   X,
-  SquarePen,
   Reply,
   ReplyAll,
   Forward,
@@ -780,7 +779,9 @@ export default function GmailView({
   // desde el DOM. El drawer lateral usa ESTE MISMO valor (ver mobileSidebarDrawer) para quedar
   // pixel-idéntico en tamaño y posición, en vez de reconstruir la cuenta por su lado.
   const mobileCardRef = useRef<HTMLDivElement>(null);
+  const mobileListPanelRef = useRef<HTMLDivElement>(null);
   const [cardMetrics, setCardMetrics] = useState<{ top: number; height: number } | null>(null);
+  const [listPanelHeight, setListPanelHeight] = useState<number | null>(null);
 
   useEffect(() => {
     if (!isMobile) return;
@@ -796,6 +797,17 @@ export default function GmailView({
       const top = card.getBoundingClientRect().top;
       const height = Math.max(240, safeBottom - top);
       setCardMetrics((prev) => (prev && prev.top === top && prev.height === height ? prev : { top, height }));
+      // Alto real del panel de la lista (card completo menos el header), MEDIDO directamente en
+      // vez de confiar en que un h-full en cascada resuelva contra un ancestro cuyo alto sale de
+      // flex-grow: eso fue justo lo que dejaba la lista clippeada por el overflow-hidden del panel
+      // sin que su propio scroll interno llegara a activarse (nada por lo que scrollear, desde su
+      // punto de vista, aunque hubiera más mensajes cargados). Con un número real en px,
+      // --scroll-list-max-height dejar de ser un "none" optimista y vuelve a ser un tope real.
+      const listPanel = mobileListPanelRef.current;
+      if (listPanel) {
+        const h = listPanel.getBoundingClientRect().height;
+        if (h > 0) setListPanelHeight((prev) => (prev === h ? prev : h));
+      }
     };
     measure();
     window.addEventListener("resize", measure);
@@ -804,6 +816,7 @@ export default function GmailView({
     if (mobileCardRef.current) ro.observe(mobileCardRef.current);
     const mainEl = mobileCardRef.current?.closest("main");
     if (mainEl) ro.observe(mainEl);
+    if (mobileListPanelRef.current) ro.observe(mobileListPanelRef.current);
     // El padding-bottom de <main> depende de navbarHeight (App.tsx), que termina de asentarse un
     // instante después del primer render — un par de remedidas diferidas alcanza para capturarlo.
     const t1 = setTimeout(measure, 150);
@@ -1274,16 +1287,10 @@ export default function GmailView({
 
   const renderSidebarContent = () => (
     <div className="space-y-4">
-      <button
-        type="button"
-        onClick={() => {
-          openNewCompose();
-          setSidebarDrawerOpen(false);
-        }}
-        className="w-full flex items-center justify-center gap-2 py-2.5 rounded-full bg-primary text-white font-bold text-xs hover:bg-primary-hover transition-all cursor-pointer shadow-sm"
-      >
-        <SquarePen className="w-4 h-4" /> Redactar
-      </button>
+      <h2 className="px-1 font-extrabold text-base flex items-center gap-2">
+        <Mail className="w-4 h-4 text-primary shrink-0" />
+        Bandeja de Correo
+      </h2>
       <div className="space-y-0.5">
         {SYSTEM_FOLDERS.map((f) => (
           <button
@@ -1322,7 +1329,7 @@ export default function GmailView({
       {userLabelFolders.length > 0 && (
         <div>
           <p className="px-3 mb-1 text-[10px] font-bold uppercase tracking-wide text-slate-400 dark:text-zinc-500">Etiquetas</p>
-          <div className="space-y-0.5 max-h-48 overflow-y-auto">
+          <div className="space-y-0.5">
             {userLabelFolders.map((f) => (
               <button
                 key={f.id}
@@ -1357,9 +1364,9 @@ export default function GmailView({
           <Menu className="w-4 h-4" />
         </button>
       )}
-      <h3 className="font-extrabold text-sm flex items-center gap-2 shrink-0">
+      <h3 className="hidden sm:flex font-extrabold text-sm items-center gap-2 shrink-0">
         <Mail className="w-5 h-5 text-primary" />
-        <span className="hidden sm:inline">Gmail</span>
+        <span>Gmail</span>
       </h3>
       <form
         onSubmit={(e) => {
@@ -1418,11 +1425,18 @@ export default function GmailView({
             enableArrowNavigation={false}
             displayScrollbar={false}
             className="h-full"
-            // Sin tope de 420px acá: el contenedor ya llega con el alto real disponible (ver el
-            // comentario en el wrapper mobile más abajo en este archivo), así que --scroll-list-
-            // max-height en "none" deja que AnimatedList.css use ese alto real en vez de su tope
-            // fijo de siempre (que sigue aplicando, sin cambios, en el resto de la app).
-            style={{ "--gradient-color": darkMode ? "#18181b" : "#ffffff", "--scroll-list-max-height": "none" } as React.CSSProperties}
+            // Tope real en px (listPanelHeight, medido más arriba con getBoundingClientRect sobre
+            // el panel que lo contiene) en vez de "none": un "none" dejaba que .scroll-list creciera
+            // a su alto de contenido, y el overflow-hidden del panel contenedor recortaba en
+            // silencio lo que sobraba — sin que el propio overflow-y:auto de .scroll-list llegara
+            // a activarse (desde su punto de vista no había nada por lo que scrollear), por eso no
+            // se podía bajar para ver el resto de los mensajes. Con un número real, el tope es
+            // real y el scroll interno vuelve a funcionar. Antes de medir (null), usa el tope fijo
+            // de siempre (420px) como red de contención.
+            style={{
+              "--gradient-color": darkMode ? "#18181b" : "#ffffff",
+              "--scroll-list-max-height": listPanelHeight ? `${listPanelHeight}px` : "420px",
+            } as React.CSSProperties}
             renderItem={(item) =>
               item === "LOAD_MORE" ? (
                 <button
@@ -1919,6 +1933,12 @@ export default function GmailView({
     document.body
   );
 
+  // Arrastre horizontal para cerrar (mismo patrón que composeDragControls/attachDragControls,
+  // pero en "x" en vez de "y" porque este panel se abre desde la izquierda, no desde abajo): solo
+  // el agarre de la derecha puede iniciar el gesto (dragListener={false}), así los taps sobre las
+  // carpetas/etiquetas siguen funcionando normal en el resto del panel.
+  const sidebarDragControls = useDragControls();
+
   // Pedido explícito: a diferencia del drawer de carpetas de NotesView.tsx (que sí se deja
   // traslúcido), este queda sólido (force-solid-bg) y el fondo detrás se desenfoca (backdrop-blur)
   // en vez de solo oscurecerse — para que se note que es un panel aparte, no un overlay liviano.
@@ -1943,29 +1963,40 @@ export default function GmailView({
               animate={{ x: 0 }}
               exit={{ x: "-110%" }}
               transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.8 }}
+              // Sin botón de cerrar: se cierra arrastrando desde el agarre de la derecha (ver
+              // más abajo) — mismo principio que los paneles con grip de Notas Rápidas, adaptado
+              // a que este panel se abre/cierra en horizontal, no en vertical. dragListener={false}
+              // + un agarre dedicado para que arrastrar NO rompa los taps sobre carpetas/etiquetas.
+              drag="x"
+              dragListener={false}
+              dragControls={sidebarDragControls}
+              dragConstraints={{ left: 0, right: 0 }}
+              dragElastic={{ left: 1, right: 0 }}
+              onDragEnd={(_e, info) => {
+                if (info.offset.x < -100 || info.velocity.x < -500) setSidebarDrawerOpen(false);
+              }}
               // Mismo tamaño y posición EXACTOS que el bloque de mensajes de atrás: top/height se
               // toman de cardMetrics (medido más arriba sobre ese bloque), no de clases estáticas
               // — así el drawer nunca se solapa con el menú inferior en ningún dispositivo, sea
-              // alto o bajo, y queda pixel-idéntico al card en vez de una aproximación. El scroll
-              // interno (overflow-y-auto) cubre el caso de que las categorías no entren. Mientras
+              // alto o bajo, y queda pixel-idéntico al card en vez de una aproximación. Mientras
               // cardMetrics todavía no se midió (instante inicial), cae a un valor estático
               // equivalente al de antes como red de contención.
-              className={`fixed left-3 right-3 z-[151] rounded-[2rem] border p-2.5 overflow-y-auto shadow-2xl force-solid-bg ${
+              className={`fixed left-3 right-3 z-[151] rounded-[2rem] border p-2.5 shadow-2xl force-solid-bg ${
                 darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
               }`}
               style={cardMetrics ? { top: cardMetrics.top, height: cardMetrics.height } : { top: 4, bottom: 24 }}
             >
-              <div className="flex justify-end mb-2">
-                <button
-                  type="button"
-                  onClick={() => setSidebarDrawerOpen(false)}
-                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800 text-zinc-400 cursor-pointer"
-                  title="Cerrar"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+              <div
+                onPointerDown={(e) => sidebarDragControls.start(e)}
+                className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center justify-center w-5 h-16 cursor-grab active:cursor-grabbing touch-none z-10"
+                title="Deslizar para cerrar"
+              >
+                <div className={`w-1.5 h-10 rounded-full ${darkMode ? "bg-zinc-700" : "bg-slate-300"}`} />
               </div>
-              {renderSidebarContent()}
+              {/* El scroll interno queda en ESTE wrapper (no en el motion.div arrastrable de
+                  arriba): así el agarre de la derecha, posicionado absolute, se queda fijo en su
+                  lugar en vez de desplazarse con el contenido al scrollear. */}
+              <div className="h-full overflow-y-auto pr-4">{renderSidebarContent()}</div>
             </motion.div>
           </>
         )}
@@ -1979,7 +2010,7 @@ export default function GmailView({
     // el tamaño real del dispositivo. Se aplica siempre (lista Y lector), así el bloque nunca
     // cambia de tamaño al abrir un mail, y el drawer lateral (mismo cardMetrics) queda idéntico.
     return (
-      <div className="animate-fade-in px-3 pt-1 pb-6">
+      <div className="animate-fade-in px-3 pt-1 pb-1">
         <div
           ref={mobileCardRef}
           className={`${OUTER_GLASS(darkMode)} flex flex-col`}
@@ -2002,7 +2033,7 @@ export default function GmailView({
               {reader}
             </div>
           ) : (
-            <div className={`${PANEL(darkMode)} flex-1 min-h-0 overflow-hidden`}>{list}</div>
+            <div ref={mobileListPanelRef} className={`${PANEL(darkMode)} flex-1 min-h-0 overflow-hidden`}>{list}</div>
           )}
         </div>
         {composeModal}

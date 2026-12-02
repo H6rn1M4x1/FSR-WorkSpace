@@ -12,7 +12,7 @@ import {
 import { reconcileCollection, sanitizeSyncPayload, saveStateToServer } from "./utils/sync";
 import { getLocalDateString } from "./utils/date";
 import { useToast } from "./context/ToastContext";
-import { initAuth, logout, auth, consumeGoogleReauthNotice, initNativeGoogleAuthListener } from "./lib/supabase";
+import { initAuth, logout, auth, consumeGoogleReauthNotice, initNativeGoogleAuthListener, googleSignIn } from "./lib/supabase";
 import { scheduleLocalReminders } from "./lib/localReminders";
 import { syncNativeStatusBar } from "./lib/statusBarTheme";
 import { WorkspaceService } from "./lib/workspace";
@@ -619,6 +619,8 @@ export default function App() {
     title: string;
     message: string;
     onConfirm: () => Promise<void> | void;
+    confirmText?: string;
+    cancelText?: string;
   } | null>(null);
   const lastSyncErrorTimeRef = useRef<number>(0);
   const lastComparableStateRef = useRef<string>("");
@@ -1643,17 +1645,26 @@ export default function App() {
 
   // Si el refresco silencioso de Google volvió con "interaction_required" (necesita elegir
   // cuenta o volver a dar consentimiento a mano), supabase.ts ya limpió la URL rota y bloqueó
-  // los reintentos automáticos — acá solo se avisa una vez, en vez de que Drive deje de andar
-  // sin ninguna explicación. "info" en vez de "error": pasa en PC, Android y navegador por igual
-  // (vencimiento normal del refresh token de Google cada ~7 días mientras la app de Google Cloud
-  // no esté verificada/publicada, no una falla real de esta app), así que no amerita el color
-  // rojo ni el sonido de error — es un aviso de "hace falta un toque tuyo", no una alarma.
+  // los reintentos automáticos — acá se avisa apenas se entra a la app (no se espera a que algo
+  // falle en segundo plano), con un modal accionable con botón propio en vez de un toast pasivo
+  // que se puede no notar: mismo criterio de inmediatez que ya usa Facultad/DriveFolderVisualizer
+  // al toparse con un 401 ("Tu sesión de Google expiró. Por favor inicia sesión de nuevo."), pero
+  // llevado al nivel general de la app. Pasa en PC, Android y navegador por igual (vencimiento
+  // normal del refresh token de Google cada ~7 días mientras la app de Google Cloud no esté
+  // verificada/publicada, no una falla real de esta app) — por eso el modal se puede cerrar sin
+  // resolver ahora mismo (no bloquea el resto de la app), a diferencia de un error real.
   useEffect(() => {
     if (consumeGoogleReauthNotice()) {
-      showToast(
-        "Tu acceso a Google Drive expiró. Reconectá tu cuenta desde Configuración para seguir sincronizando.",
-        "info"
-      );
+      setAppConfirmModal({
+        title: "Tu sesión de Google expiró",
+        message:
+          "Para seguir usando Gmail, Google Drive y Calendario necesitás iniciar sesión con Google de nuevo.",
+        confirmText: "Iniciar sesión con Google",
+        cancelText: "Ahora no",
+        onConfirm: async () => {
+          await googleSignIn();
+        },
+      });
     }
   }, []);
 
@@ -3152,6 +3163,8 @@ export default function App() {
           isOpen={!!appConfirmModal}
           title={appConfirmModal?.title || "Confirmar Acción"}
           message={appConfirmModal?.message || "¿Estás seguro de que deseas continuar?"}
+          confirmText={appConfirmModal?.confirmText}
+          cancelText={appConfirmModal?.cancelText}
           onConfirm={async () => {
             if (appConfirmModal) {
               await appConfirmModal.onConfirm();
