@@ -1362,39 +1362,43 @@ export default function GmailView({
       ) : isMobile ? (
         // Hasta 5 correos a la vista, el resto con scroll propio sin barra visible y el mismo
         // degradé de aparición/desaparición que ya usan otras listas de la app (AnimatedList).
+        // "Cargar más" va DENTRO de esa misma lista (último ítem), no como botón aparte debajo del
+        // contenedor con scroll — así solo se ve al llegar al final de lo ya cargado, en vez de
+        // quedar siempre visible justo debajo de la ventana recortada de 5 ítems.
         <div className="px-0.5">
           <AnimatedList
-            items={messages}
+            items={nextPageToken ? [...messages, "LOAD_MORE" as const] : messages}
             showGradients={true}
             enableArrowNavigation={false}
             displayScrollbar={false}
             className="max-h-[420px]"
             style={{ "--gradient-color": darkMode ? "#18181b" : "#ffffff" } as React.CSSProperties}
-            renderItem={(m) => (
-              <MessageRow
-                message={m}
-                isSelected={selectedId === m.id}
-                isMobile={isMobile}
-                canArchive={canArchiveMessage(m)}
-                canDelete={canDeleteMessage(m)}
-                onOpen={() => openMessage(m.id)}
-                onToggleStar={() => toggleStar(m)}
-                onArchive={() => archiveMessage(m.id)}
-                onDelete={() => deleteMessage(m.id)}
-              />
-            )}
+            renderItem={(item) =>
+              item === "LOAD_MORE" ? (
+                <button
+                  type="button"
+                  onClick={() => accessToken && loadMessages(activeFolder, accessToken, searchQuery, nextPageToken)}
+                  disabled={isLoadingMore}
+                  className="w-full py-2.5 rounded-xl text-xs font-bold text-primary hover:bg-primary/10 transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
+                >
+                  {isLoadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Cargar más
+                </button>
+              ) : (
+                <MessageRow
+                  message={item}
+                  isSelected={selectedId === item.id}
+                  isMobile={isMobile}
+                  canArchive={canArchiveMessage(item)}
+                  canDelete={canDeleteMessage(item)}
+                  onOpen={() => openMessage(item.id)}
+                  onToggleStar={() => toggleStar(item)}
+                  onArchive={() => archiveMessage(item.id)}
+                  onDelete={() => deleteMessage(item.id)}
+                />
+              )
+            }
           />
-          {nextPageToken && (
-            <button
-              type="button"
-              onClick={() => accessToken && loadMessages(activeFolder, accessToken, searchQuery, nextPageToken)}
-              disabled={isLoadingMore}
-              className="w-full py-2.5 text-xs font-bold text-primary hover:bg-primary/10 transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
-            >
-              {isLoadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              Cargar más
-            </button>
-          )}
         </div>
       ) : (
         <div className={`divide-y ${darkMode ? "divide-zinc-800/70" : "divide-slate-100"}`}>
@@ -1880,7 +1884,7 @@ export default function GmailView({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="fixed inset-0 z-[150] bg-black/50 backdrop-blur-sm"
+              className="fixed inset-0 z-[150] bg-black/50"
               onClick={() => setSidebarDrawerOpen(false)}
             />
             <motion.div
@@ -1889,9 +1893,12 @@ export default function GmailView({
               animate={{ x: 0 }}
               exit={{ x: "-110%" }}
               transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.8 }}
-              // top-3/bottom-3 (en vez de top-16/bottom-20): debe tapar la barra superior e
-              // inferior globales de navegación (TopNavbar), no dejarlas asomar por fuera.
-              className={`fixed left-3 top-3 bottom-3 z-[151] w-[72vw] max-w-[280px] rounded-3xl border p-4 overflow-y-auto shadow-2xl force-solid-bg ${
+              // Mismos márgenes verticales que el wrapper del card principal (OUTER_GLASS, más
+              // abajo: "px-3 pt-1 pb-6") — top-1/bottom-6 en vez de top-3/bottom-3, para que el
+              // drawer ocupe el mismo alto que "el bloque de atrás" en vez de un recorte propio
+              // distinto. El z-index alto (no el tamaño) es lo que lo deja por encima de la barra
+              // de navegación inferior si llega a superponerse con ella.
+              className={`fixed left-3 top-1 bottom-6 z-[151] w-[72vw] max-w-[280px] rounded-3xl border p-4 overflow-y-auto shadow-2xl force-solid-bg ${
                 darkMode ? "bg-zinc-900 border-zinc-800" : "bg-white border-slate-200"
               }`}
             >
