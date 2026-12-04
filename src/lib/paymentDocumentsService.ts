@@ -36,14 +36,22 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
  */
 export async function uploadPaymentDocument(folder: string, file: File, desiredFileName?: string): Promise<string> {
   const fileToUpload = await compressImageFile(file);
-  // Solo se sacan los caracteres realmente inválidos en un nombre de archivo — espacios,
-  // paréntesis y acentos se dejan tal cual para que el nombre descargado se vea igual al elegido
-  // (antes CUALQUIER caracter fuera de [a-zA-Z0-9._-] se convertía en "_", así que "Factura
-  // Emitida)" terminaba como "_Factura_Emitida_"). El timestamp para que no choque con otro
-  // archivo va en su PROPIA carpeta, no pegado al nombre — el navegador solo usa el último tramo
-  // de la URL como nombre sugerido al descargar, así que de esta forma no aparece ningún número
-  // delante del nombre.
-  const safeName = (desiredFileName || fileToUpload.name).replace(/[\\/:*?"<>|#%]/g, "").trim();
+  // Solo se sacan los caracteres realmente inválidos en un nombre de archivo — espacios y
+  // paréntesis se dejan tal cual para que el nombre descargado se vea igual al elegido (antes
+  // CUALQUIER caracter fuera de [a-zA-Z0-9._-] se convertía en "_", así que "Factura Emitida)"
+  // terminaba como "_Factura_Emitida_"). El timestamp para que no choque con otro archivo va en
+  // su PROPIA carpeta, no pegado al nombre — el navegador solo usa el último tramo de la URL como
+  // nombre sugerido al descargar, así que de esta forma no aparece ningún número delante del
+  // nombre. Los acentos y demás caracteres no-ASCII (í, ñ, ó...) SÍ hay que sacarlos de acá —
+  // a diferencia de los otros, Supabase Storage rechaza la key entera con "Invalid key" si los
+  // tiene — por eso se normalizan a su letra base (í -> i, ñ -> n) en vez de dejarlos: esto solo
+  // afecta el nombre del archivo dentro del bucket, categoría/descripción se siguen mostrando
+  // con acentos en el resto de la app.
+  const safeName = (desiredFileName || fileToUpload.name)
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\\/:*?"<>|#%]/g, "")
+    .trim();
   const path = `${folder}/${Date.now()}/${safeName}`;
   try {
     const { error: uploadError } = await withTimeout(
