@@ -118,4 +118,14 @@ contextBridge.exposeInMainWorld("FSR_ELECTRON_DOCK", {
     ipcRenderer.on("dock-quick-delete", listener);
     return () => ipcRenderer.removeListener("dock-quick-delete", listener);
   },
+  // Usado por la ventana PRINCIPAL (src/main.tsx, no el dock) para pausar animaciones puramente
+  // visuales mientras está minimizada/escondida (punto 6 pedido, round 17) — ver el comentario de
+  // "hide"/"minimize"/"show"/"restore" en electron/main.cjs (createMainWindow). Va en este mismo
+  // bridge, ya ambas ventanas comparten este preload, por simplicidad (no hace falta un bridge
+  // nuevo para una sola señal chica).
+  onAppVisibilityChange: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("app-visibility-changed", listener);
+    return () => ipcRenderer.removeListener("app-visibility-changed", listener);
+  },
 });

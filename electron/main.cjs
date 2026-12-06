@@ -299,9 +299,27 @@ function AwaitAction($WinRtAction) {
   $netTask.Wait(-1) | Out-Null
 }
 function Get-CurrentMediaSession {
+  # Punto 2 pedido (round 17): "que detecte bien las portadas... de los navegadores web".
+  # GetCurrentSession() devuelve UNA sola sesión según un criterio interno de Windows (la que tuvo
+  # el foco de medios más reciente) — si Spotify quedó en pausa pero "ganó" ese criterio antes de
+  # que una pestaña de Chrome/Edge empezara a reproducir un video, GetCurrentSession() puede seguir
+  # devolviendo la de Spotify (sin sesión real tocando nada) en vez de la del navegador, que es la
+  # que de verdad está sonando — un problema conocido y documentado de esa API, no un bug de este
+  # script. Por eso ahora se recorren TODAS las sesiones (GetSessions()) y se elige a mano: primero
+  # cualquiera que esté realmente reproduciendo (status 4 = Playing, sea Spotify, VLC o un
+  # navegador), y solo si ninguna está reproduciendo se cae a la que haya (pausada) o, en último
+  # caso, a GetCurrentSession() como red de seguridad si GetSessions() no devolviera nada.
   [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime] | Out-Null
   $manager = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
-  $manager.GetCurrentSession()
+  $sessions = @($manager.GetSessions())
+  if ($sessions.Count -eq 0) {
+    return $manager.GetCurrentSession()
+  }
+  $playing = $sessions | Where-Object {
+    try { $_.GetPlaybackInfo().PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing } catch { $false }
+  } | Select-Object -First 1
+  if ($null -ne $playing) { return $playing }
+  return $sessions[0]
 }
 # Portada/carátula (punto 1 pedido, round 12; arreglo round 15 — seguía sin aparecer) — el
 # Thumbnail de la sesión es un IRandomAccessStreamReference; hay que abrirlo y leer los bytes a
@@ -459,6 +477,18 @@ function pointInRect(x, y, r) {
   return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 }
 
+// Punto 1 pedido (round 17): "queda a veces por encima de las apps y es molesto". rectCoversDisplay
+// solo tapa el dock ante pantalla completa DE VERDAD (un juego, un reproductor de video) — una
+// ventana maximizada normal (navegador, IDE) casi nunca cubre el 100% del display (deja la barra de
+// tareas afuera), así que antes NO contaba como "tapado" aunque su título/pestañas/barra de menú
+// quedaran igual debajo del dock flotante, siempre encima. Ahora alcanza con que la ventana de más
+// arriba se SUPERPONGA con el rectángulo real del dock (sea cual sea su tamaño/posición actual, no
+// todo el display) para esconderlo igual — mismo criterio de "revelar acercando el mouse" que ya
+// tenía el caso de pantalla completa.
+function rectsOverlap(a, b) {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
 let visibilityFadeTimer = null;
 const VISIBILITY_FADE_MS = 220;
 const VISIBILITY_FADE_STEPS = 10;
@@ -595,7 +625,13 @@ function startForegroundWindowWatcher() {
             // centro cae en el monitor del dock — "ventana real de más arriba" en ESE monitor en
             // particular, sin importar cuál tenga el foco global del sistema.
             const topWindowOnDockDisplay = windows.find((w) => windowCenterInDisplay(w, display.bounds));
-            fullscreenCovered = !!topWindowOnDockDisplay && rectCoversDisplay(topWindowOnDockDisplay, display.bounds);
+            const dockBounds = dockWindow && !dockWindow.isDestroyed() ? dockWindow.getBounds() : null;
+            const dockRect = dockBounds
+              ? { left: dockBounds.x, top: dockBounds.y, right: dockBounds.x + dockBounds.width, bottom: dockBounds.y + dockBounds.height }
+              : null;
+            fullscreenCovered =
+              !!topWindowOnDockDisplay &&
+              (rectCoversDisplay(topWindowOnDockDisplay, display.bounds) || (!!dockRect && rectsOverlap(topWindowOnDockDisplay, dockRect)));
 
             const capsLockOn = !!parsed.caps;
             const numLockOn = !!parsed.num;
@@ -1135,6 +1171,24 @@ function createMainWindow(startHidden) {
     shell.openExternal(url);
     return { action: "deny" };
   });
+
+  // Punto 6 pedido (round 17): "que cuando esta minimizado la app, no consuma recursos". La
+  // ventana principal necesita backgroundThrottling:false (ver arriba) para que el dock siga
+  // recibiendo snapshots mientras está escondida — no se puede simplemente dejar que Chromium la
+  // frene. En cambio, se avisa al renderer (eventos nativos "hide"/"show"/"minimize"/"restore" de
+  // BrowserWindow, que disparan sin importar QUIÉN la escondió: la bandeja, el botón de minimizar,
+  // o el cierre-a-bandeja de abajo) para que éste mismo pause lo que sea puramente visual y no le
+  // hace falta a nadie mientras no hay nada en pantalla (animaciones CSS/canvas) — ver
+  // src/main.tsx. El cálculo de los datos que el dock necesita sigue corriendo igual.
+  const notifyMainVisibility = (visible) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("app-visibility-changed", { visible });
+    }
+  };
+  mainWindow.on("hide", () => notifyMainVisibility(false));
+  mainWindow.on("minimize", () => notifyMainVisibility(false));
+  mainWindow.on("show", () => notifyMainVisibility(true));
+  mainWindow.on("restore", () => notifyMainVisibility(true));
 
   // Cerrar la ventana (la X) la minimiza a la bandeja en vez de cerrar la app — así el dock
   // flotante sigue recibiendo datos y notificaciones aunque la ventana principal no esté abierta.

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type WheelEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   DollarSign,
@@ -180,6 +180,32 @@ const SECTION_ADD_KEY: Record<DockSectionKey, string> = {
 };
 
 const WEEKDAY_LABELS = ["D", "L", "M", "M", "J", "V", "S"];
+
+// Qué sección quedó elegida (Inicio + las 4 secciones, en el mismo orden que el scroll las recorre
+// — punto 5 pedido: "recuerde en la pantalla que seleccione, porque reinicio y se pone en la
+// principal"). Antes "section" arrancaba siempre en null (Inicio) en cada mount del dock, incluido
+// un reinicio real de Windows — se persiste en localStorage (mismo mecanismo ya usado por
+// AestheticStorageService) para sobrevivir a eso.
+const DOCK_SECTION_STORAGE_KEY = "fsr-dock-section";
+
+function getStoredSection(): DockSectionKey | null {
+  try {
+    const raw = localStorage.getItem(DOCK_SECTION_STORAGE_KEY);
+    if (raw && SECTIONS.some((s) => s.key === raw)) return raw as DockSectionKey;
+  } catch {
+    // localStorage no disponible por algún motivo — se arranca en Inicio, como antes.
+  }
+  return null;
+}
+
+// Orden en el que el scroll/rueda del mouse pasa de una función a otra (punto 4 pedido) — mismo
+// orden que ya tienen los botones de la barra lateral.
+const SECTION_CYCLE: (DockSectionKey | null)[] = [null, ...SECTIONS.map((s) => s.key)];
+// Cuánto hay que acumular de deltaY antes de contarlo como "un scroll" (una rueda de mouse manda
+// ~100-120 por click; un trackpad manda valores chicos y seguidos) — evita que un solo gesto
+// dispare varios cambios de sección de un saque.
+const WHEEL_SECTION_THRESHOLD = 60;
+const WHEEL_SECTION_LOCK_MS = 220;
 
 const COLLAPSED_SIZE = { width: 200, height: 40 };
 const EXPANDED_SIZE = { width: 680, height: 500 };
@@ -883,6 +909,7 @@ function ScreenshotToastContent({ fileName }: { fileName?: string }) {
 // acción) — pero aplicado DIRECTO en la lista de cada sección, no solo al abrir un detalle aparte.
 function ItemRow({
   item,
+  index,
   done,
   theme,
   onToggle,
@@ -890,6 +917,7 @@ function ItemRow({
   onDelete,
 }: {
   item: DockItem;
+  index: number;
   done: boolean;
   theme: Theme;
   onToggle: () => void;
@@ -919,10 +947,11 @@ function ItemRow({
   return (
     <motion.div
       onHoverStart={() => uiSounds.hover()}
+      whileHover={{ scale: 1.012 }}
       initial={{ opacity: 0, y: 10 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, margin: "0px 0px -10% 0px" }}
-      transition={{ duration: 0.25 }}
+      transition={{ duration: 0.25, delay: Math.min(index, 8) * 0.035 }}
       className={`rounded-xl border ${theme.border} ${theme.solidBlock} p-3 ${done ? "opacity-60" : ""}`}
     >
       <div className="flex items-center justify-between gap-2 mb-2">
@@ -1092,7 +1121,7 @@ function MiniCalendar({
 
 export default function DockApp() {
   const [expanded, setExpanded] = useState(false);
-  const [section, setSection] = useState<DockSectionKey | null>(null);
+  const [section, setSectionState] = useState<DockSectionKey | null>(() => getStoredSection());
   const [snapshot, setSnapshot] = useState<DockSnapshot>(EMPTY_SNAPSHOT);
   const [notifFeed, setNotifFeed] = useState<NotifEntry[]>([]);
   const [openNotifId, setOpenNotifId] = useState<string | null>(null);
@@ -1522,9 +1551,46 @@ export default function DockApp() {
     }, COLLAPSE_DELAY_MS);
   };
 
+  // Único punto que de verdad cambia "section": además de actualizar el estado, lo persiste para
+  // que sobreviva a un reinicio real de Windows (punto 5 pedido) — tanto el click directo como el
+  // scroll (ver handleContentWheel) pasan por acá.
+  const selectSection = (key: DockSectionKey | null) => {
+    setSectionState(key);
+    try {
+      if (key) localStorage.setItem(DOCK_SECTION_STORAGE_KEY, key);
+      else localStorage.removeItem(DOCK_SECTION_STORAGE_KEY);
+    } catch {
+      // No persiste entre reinicios si falla, pero no rompe nada de la sesión actual.
+    }
+  };
+
   const handleSectionClick = (key: DockSectionKey) => {
     uiSounds.navigate();
-    setSection((prev) => (prev === key ? null : key));
+    selectSection(section === key ? null : key);
+  };
+
+  // Scroll/rueda del mouse para pasar entre Inicio y las 4 secciones (punto 4 pedido), igual que
+  // el "scroll o swipe" entre modos del isla de referencia (little-systems/bloom) — se acumula el
+  // delta en vez de reaccionar a cada evento (una rueda manda varios eventos chicos por "click")
+  // y se bloquea un rato después de cada cambio para que un solo gesto no pase de largo varias
+  // secciones de una. Se cuelga del encabezado de la sección (siempre fijo, nunca scrollea él
+  // mismo) para no pisarse con el scroll real de la lista de ítems de abajo.
+  const wheelAccumRef = useRef(0);
+  const wheelLockRef = useRef(false);
+  const handleContentWheel = (e: WheelEvent) => {
+    if (wheelLockRef.current) return;
+    wheelAccumRef.current += e.deltaY;
+    if (Math.abs(wheelAccumRef.current) < WHEEL_SECTION_THRESHOLD) return;
+    const direction = wheelAccumRef.current > 0 ? 1 : -1;
+    wheelAccumRef.current = 0;
+    wheelLockRef.current = true;
+    setTimeout(() => {
+      wheelLockRef.current = false;
+    }, WHEEL_SECTION_LOCK_MS);
+    uiSounds.navigate();
+    const currentIndex = SECTION_CYCLE.indexOf(section);
+    const nextIndex = (currentIndex + direction + SECTION_CYCLE.length) % SECTION_CYCLE.length;
+    selectSection(SECTION_CYCLE[nextIndex]);
   };
 
   const handlePickDisplay = (id: number) => {
@@ -1872,14 +1938,26 @@ export default function DockApp() {
                     whileTap={{ scale: 0.96 }}
                     onClick={() => {
                       uiSounds.navigate();
-                      setSection(null);
+                      selectSection(null);
                     }}
-                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm transition-colors cursor-pointer ${
-                      !section ? "bg-primary text-white" : `${theme.navInactive} ${theme.hover}`
+                    className={`relative flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm cursor-pointer ${
+                      !section ? "text-white" : `${theme.navInactive} ${theme.hover}`
                     }`}
                   >
-                    <Home className="w-4 h-4 shrink-0" />
-                    <span className="flex-1 text-left truncate">Inicio</span>
+                    {/* Pastilla que se desliza de un botón a otro (layoutId compartido con las 4
+                        secciones de abajo) en vez de un cambio de fondo instantáneo — punto 3
+                        pedido ("más animaciones"), mismo espíritu "mecánico" del isla de
+                        referencia (little-systems/bloom: "every transition is a physics
+                        simulation"). */}
+                    {!section && (
+                      <motion.span
+                        layoutId="dockNavActivePill"
+                        className="absolute inset-0 bg-primary rounded-lg"
+                        transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                      />
+                    )}
+                    <Home className="relative w-4 h-4 shrink-0" />
+                    <span className="relative flex-1 text-left truncate">Inicio</span>
                   </motion.button>
 
                   {/* Mismo estilo de tarjeta que usa la grilla de secciones en mobile (ver
@@ -1896,14 +1974,23 @@ export default function DockApp() {
                         whileHover={{ scale: 1.03 }}
                         whileTap={{ scale: 0.96 }}
                         onClick={() => handleSectionClick(key)}
-                        className={`flex items-center gap-2.5 px-3 py-2.5 my-0.5 rounded-2xl text-sm font-semibold shadow-sm active:shadow-inner transition-all cursor-pointer ${
-                          active ? "bg-primary text-white" : `${theme.subtle} ${theme.navInactive} ${theme.hover}`
+                        className={`relative flex items-center gap-2.5 px-3 py-2.5 my-0.5 rounded-2xl text-sm font-semibold shadow-sm active:shadow-inner cursor-pointer ${
+                          active ? "text-white" : `${theme.subtle} ${theme.navInactive} ${theme.hover}`
                         }`}
                       >
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span className="flex-1 text-left truncate">{label}</span>
+                        {active && (
+                          <motion.span
+                            layoutId="dockNavActivePill"
+                            className="absolute inset-0 bg-primary rounded-2xl"
+                            transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                          />
+                        )}
+                        <Icon className="relative w-4 h-4 shrink-0" />
+                        <span className="relative flex-1 text-left truncate">{label}</span>
                         {count > 0 && (
-                          <span className={`text-[10px] font-bold rounded-full px-1.5 py-0.5 ${active ? "bg-white/25" : theme.solidBlock}`}>{count}</span>
+                          <span className={`relative text-[10px] font-bold rounded-full px-1.5 py-0.5 ${active ? "bg-white/25" : theme.solidBlock}`}>
+                            {count}
+                          </span>
                         )}
                       </motion.button>
                     );
@@ -1996,6 +2083,8 @@ export default function DockApp() {
                 {/* Título de la sección como su propio bloque sólido (punto 1 pedido, round 11) —
                     antes flotaba directo sobre el fondo translúcido, sin bloque. */}
                 <div
+                  onWheel={handleContentWheel}
+                  title="Scrolleá acá para pasar entre Inicio y las secciones"
                   className={`mx-3 mt-3 px-4 py-3 rounded-xl border ${theme.border} ${theme.solidBlock} shrink-0 flex items-center justify-between gap-2`}
                 >
                   <div>
@@ -2025,19 +2114,20 @@ export default function DockApp() {
                   <AnimatePresence mode="popLayout">
                     <motion.div
                       key={`${section ?? "merged"}-${selectedDate}`}
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      transition={CONTENT_TRANSITION}
+                      initial={{ opacity: 0, scale: 0.98 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.98 }}
+                      transition={{ type: "spring", stiffness: 380, damping: 34 }}
                       className="space-y-1.5"
                     >
                       {sectionItems.length === 0 ? (
                         <EmptyState />
                       ) : (
-                        sectionItems.map((item) => (
+                        sectionItems.map((item, index) => (
                           <ItemRow
                             key={item.id}
                             item={item}
+                            index={index}
                             done={effectiveDone(item)}
                             theme={theme}
                             onToggle={() => handleToggleItem(item)}
