@@ -110,6 +110,13 @@ export function isRecurringTriggerDue(
 /**
  * Checks whether a given recurring payment requires a new record to be created
  * for the next month.
+ *
+ * Si el pago ya está marcado como realizado, el próximo mes se genera de inmediato (no hace
+ * falta esperar a fin de mes — el usuario ya no va a volver a tocar este registro). Si todavía
+ * está pendiente, se sigue esperando el disparador de siempre (un día antes de fin de mes), por
+ * si el usuario lo paga/edita antes. Esto también evita duplicados en el barrido de fin de mes:
+ * un pago que ya se marcó pagado antes ya tiene su próximo mes creado para entonces, así que el
+ * chequeo de "alreadyExists" de más abajo lo salta solo.
  */
 export function shouldGenerateNextMonthPayment(
   payment: DetailedPayment,
@@ -118,8 +125,9 @@ export function shouldGenerateNextMonthPayment(
 ): boolean {
   if (!payment.pagoRecurrente || !payment.fechaVencimiento) return false;
 
-  // Check if we reached the trigger time (1 day before end of month or later)
-  if (!isRecurringTriggerDue(payment.fechaVencimiento, referenceDate)) {
+  // Check if we reached the trigger time (1 day before end of month or later) — salvo que ya
+  // esté pagado, en cuyo caso no hace falta esperar ese disparador.
+  if (!payment.pago && !isRecurringTriggerDue(payment.fechaVencimiento, referenceDate)) {
     return false;
   }
 

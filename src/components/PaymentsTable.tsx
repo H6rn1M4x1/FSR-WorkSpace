@@ -912,6 +912,21 @@ export default function PaymentsTable({
       const userId = userEmail || "hernanmaximiliano10@gmail.com";
       await saveItemToFirestore(userId, "detailed_payments", updated);
       showToast(updated.pago ? "Marcado como pagado y guardado." : "Marcado como pendiente y guardado.", "success");
+      // Al marcar un pago recurrente como pagado acá (toggle rápido, sin pasar por el
+      // formulario completo) también hay que generar el próximo mes de inmediato — mismo
+      // mecanismo que ya dispara handleSubmit al guardar desde el formulario.
+      if (updated.pagoRecurrente && updated.pago) {
+        const currentList = payments.map((item) => (item.id === p.id ? updated : item));
+        processAndCreateRecurringPayments(currentList, userId).then(({ newPaymentsCreated }) => {
+          if (newPaymentsCreated.length > 0) {
+            setPayments((prev) => {
+              const newIds = new Set(newPaymentsCreated.map((np) => np.id));
+              const filteredPrev = prev.filter((item) => !newIds.has(item.id));
+              return [...newPaymentsCreated, ...filteredPrev];
+            });
+          }
+        });
+      }
     } catch (err: any) {
       setPayments((prev) => prev.map((item) => (item.id === p.id ? p : item)));
       showToast(err?.message || "No se pudo guardar el cambio.", "error");
