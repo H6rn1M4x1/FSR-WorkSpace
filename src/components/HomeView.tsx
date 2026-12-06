@@ -1687,6 +1687,22 @@ export default function HomeView({
       const activeUserId = user?.email || userProfile?.email || "hernanmaximiliano10@gmail.com";
       await saveItemToFirestore(activeUserId, "detailed_payments", updatedItem);
       showToast(updatedItem.pago ? "Marcado como pagado y guardado." : "Marcado como pendiente y guardado.", "success");
+      // Al marcar un pago recurrente como pagado acá (toggle rápido desde Inicio) también hay
+      // que generar el próximo mes de inmediato, no esperar a fin de mes.
+      if (updatedItem.pagoRecurrente && updatedItem.pago) {
+        const currentList = detailedPayments.map((item) => (item.id === id ? updatedItem : item));
+        processAndCreateRecurringPayments(currentList, activeUserId).then(({ newPaymentsCreated }) => {
+          if (newPaymentsCreated.length > 0) {
+            setDetailedPayments((prev) => {
+              const newIds = new Set(newPaymentsCreated.map((np) => np.id));
+              const filteredPrev = prev.filter((item) => !newIds.has(item.id));
+              const updated = [...newPaymentsCreated, ...filteredPrev];
+              StorageService.setDetailedPayments(updated);
+              return updated;
+            });
+          }
+        });
+      }
     } catch (err: any) {
       setDetailedPayments((prev) => {
         const reverted = prev.map((item) => (item.id === id ? original : item));
