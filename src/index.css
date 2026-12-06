@@ -14,6 +14,16 @@ html.dock-mode body {
   overflow: hidden;
 }
 
+/* Ventana principal de Electron minimizada/escondida (ver src/main.tsx y el "hide"/"minimize" de
+   electron/main.cjs) — punto 6 pedido, round 17: nada de esto es visible mientras tanto, así que
+   se frena (no hay nada que mostrar, pero el navegador seguía gastando CPU/GPU en pintarlo igual). */
+html.app-window-hidden *,
+html.app-window-hidden *::before,
+html.app-window-hidden *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
 /*
 ==========================================================================
   UNIFIED GOOGLE MATERIAL COLOR SYSTEM & DESIGN TOKENS

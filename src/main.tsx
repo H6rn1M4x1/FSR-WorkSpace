@@ -116,6 +116,18 @@ if (isDockMode) {
   // Enable global click-and-drag scroll on all table containers
   initDragToScroll();
 
+  // Punto 6 pedido (round 17, Dock de Windows): "que cuando esta minimizado la app, no consuma
+  // recursos". El proceso principal de Electron (ver "hide"/"minimize"/"show"/"restore" en
+  // electron/main.cjs) avisa acá cuando la ventana deja de estar visible — no se puede frenar sus
+  // timers (el dock los sigue necesitando, ver backgroundThrottling:false ahí mismo), pero sí se
+  // puede parar lo puramente visual (animaciones CSS/canvas) que nadie puede ver mientras tanto.
+  // No hace nada fuera de Electron/Windows (bridge ausente en web/Android).
+  const dockBridge = (window as unknown as { FSR_ELECTRON_DOCK?: { onAppVisibilityChange?: (cb: (p: { visible: boolean }) => void) => () => void } })
+    .FSR_ELECTRON_DOCK;
+  dockBridge?.onAppVisibilityChange?.(({ visible }) => {
+    document.documentElement.classList.toggle('app-window-hidden', !visible);
+  });
+
   // App.tsx (y por lo tanto src/lib/supabase.ts, que ese módulo importa) se cargan recién acá,
   // con un import() dinámico, en vez de un "import App from './App.tsx'" estático arriba del
   // archivo — un import estático se ejecuta igual aunque <App/> nunca se renderice, así que la
