@@ -329,8 +329,17 @@ function Get-CurrentMediaSession {
 # "sí la comparte pero algo falló leyéndola" (hasSource=true, sí sería un bug) la próxima vez que
 # haga falta diagnosticar esto sin poder probarlo en una PC Windows real.
 function Get-MediaThumbnailBase64($mediaProps) {
-  if ($null -eq $mediaProps.Thumbnail) { return @{ hasSource = $false } }
+  # Punto 6 pedido (round 18): "siempre sale el logo de la página [de FSR Workspace, el fallback],
+  # nunca la portada real" — en navegadores (Chrome/YouTube) específicamente. Todo el cuerpo ahora
+  # va adentro de un solo try/catch (antes el chequeo de $mediaProps.Thumbnail quedaba AFUERA del
+  # try — si esa sola lectura de propiedad tirara una excepción COM, como puede pasar con algunas
+  # sesiones de navegador que no implementan bien esta parte de la interfaz, la función entera
+  # fallaba sin capturarla acá, perdiéndose el motivo real). No se pudo reproducir el error puntual
+  # sin una PC Windows real — si sigue sin andar después de esto, lo más probable es que el propio
+  # Chrome no esté exponiendo Thumbnail para esa sesión (limitación conocida de su integración con
+  # SMTC para pestañas de navegador, no de este script), no algo que un cambio más acá vaya a arreglar.
   try {
+    if ($null -eq $mediaProps.Thumbnail) { return @{ hasSource = $false } }
     [Windows.Storage.Streams.DataReader,Windows.Storage.Streams,ContentType=WindowsRuntime] | Out-Null
     $thumbStream = Await ($mediaProps.Thumbnail.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
     $size = [uint32]([Math]::Min([uint64]$thumbStream.Size, 2097152))
@@ -489,6 +498,22 @@ function rectsOverlap(a, b) {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 }
 
+// FIX urgente (round 18): el chequeo de arriba (rectsOverlap con el rect del dock) por sí solo
+// dejaba el dock "siempre oculto" en la práctica — CUALQUIER ventana real que ande por el monitor
+// (el Explorador, un Notepad chiquito) suele tener SU rect tocando la franja de arriba donde vive
+// el dock, aunque sea una ventana chica que no "ocupa" nada en el sentido que se pidió ("si tiene o
+// no una app ocupando su espacio"). Ahora además hace falta que esa ventana sea GRANDE de verdad
+// (>=60% del área útil del monitor, el criterio real de "una app maximizada/ocupando la pantalla"),
+// no solo que su rect se cruce con el del dock.
+function windowAreaRatio(winRect, workArea) {
+  const w = Math.max(0, winRect.right - winRect.left);
+  const h = Math.max(0, winRect.bottom - winRect.top);
+  const workAreaArea = workArea.width * workArea.height;
+  if (workAreaArea <= 0) return 0;
+  return (w * h) / workAreaArea;
+}
+const SUBSTANTIAL_WINDOW_AREA_RATIO = 0.6;
+
 let visibilityFadeTimer = null;
 const VISIBILITY_FADE_MS = 220;
 const VISIBILITY_FADE_STEPS = 10;
@@ -605,10 +630,25 @@ function toggleDockManualVisibility() {
   }
 }
 
+// Punto 8 pedido (round 18): "optimizá el consumo, 4-5% y 500MB es mucho". Este sondeo es el más
+// frecuente de todos (nunca se saltea, ni siquiera con el dock escondido — es el que DECIDE eso)
+// así que es el que más pesa en el uso sostenido de CPU. No conviene bajarle la cadencia fija: el
+// usuario necesita que el dock reaparezca al toque apenas cierra/minimiza lo que lo tapaba. Pero
+// SOSTENIDO (ej. una sesión larga de juego/video en pantalla completa, el caso más común de fondo
+// prolongado) no hace falta chequear cada 1s si no cambió nada en un rato — con que reaparezca uno
+// o dos segundos más tarde alcanza, y de paso evita además el "siempre oculto" del bug de este
+// mismo round: si algo sigue tapado SIN CAMBIOS varios ciclos seguidos, se espacía la cadencia;
+// apenas cambia algo (se destapa, aparece algo nuevo), vuelve de una a 1s.
+const FOREGROUND_POLL_FAST_MS = 1000;
+const FOREGROUND_POLL_SLOW_MS = 2500;
+const FOREGROUND_STABLE_TICKS_TO_SLOW_DOWN = 6;
+
 // Solo tiene sentido en Windows — en otras plataformas no hay PowerShell, y de todos modos el
 // instalador que se distribuye es exclusivamente para Windows.
 function startForegroundWindowWatcher() {
   if (process.platform !== "win32") return;
+  let stableTicks = 0;
+  let lastCoveredState = fullscreenCovered;
 
   const poll = () => {
     execFile(
@@ -629,9 +669,19 @@ function startForegroundWindowWatcher() {
             const dockRect = dockBounds
               ? { left: dockBounds.x, top: dockBounds.y, right: dockBounds.x + dockBounds.width, bottom: dockBounds.y + dockBounds.height }
               : null;
+            const isSubstantialWindow =
+              !!topWindowOnDockDisplay && windowAreaRatio(topWindowOnDockDisplay, display.workArea) >= SUBSTANTIAL_WINDOW_AREA_RATIO;
             fullscreenCovered =
               !!topWindowOnDockDisplay &&
-              (rectCoversDisplay(topWindowOnDockDisplay, display.bounds) || (!!dockRect && rectsOverlap(topWindowOnDockDisplay, dockRect)));
+              (rectCoversDisplay(topWindowOnDockDisplay, display.bounds) ||
+                (isSubstantialWindow && !!dockRect && rectsOverlap(topWindowOnDockDisplay, dockRect)));
+
+            if (fullscreenCovered === lastCoveredState) {
+              stableTicks += 1;
+            } else {
+              stableTicks = 0;
+              lastCoveredState = fullscreenCovered;
+            }
 
             const capsLockOn = !!parsed.caps;
             const numLockOn = !!parsed.num;
@@ -645,10 +695,11 @@ function startForegroundWindowWatcher() {
           }
         }
         // Encadenado (no setInterval a secas): así, si una corrida tarda más de lo normal, no se
-        // amontonan procesos de powershell.exe uno atrás del otro. Más seguido que antes (punto 3
-        // pedido, round 9: "le cuesta detectar" que debe reaparecer al minimizar lo que lo tapaba)
-        // — 1s en vez de 2.5s para que se sienta mucho más inmediato.
-        foregroundProbeTimer = setTimeout(poll, 1000);
+        // amontonan procesos de powershell.exe uno atrás del otro. 1s mientras algo pueda estar por
+        // cambiar (punto 3 pedido, round 9: "le cuesta detectar" que debe reaparecer); 2.5s una vez
+        // estable varios ciclos seguidos (punto 8 pedido, round 18: menos CPU en uso sostenido).
+        const nextDelay = stableTicks >= FOREGROUND_STABLE_TICKS_TO_SLOW_DOWN ? FOREGROUND_POLL_SLOW_MS : FOREGROUND_POLL_FAST_MS;
+        foregroundProbeTimer = setTimeout(poll, nextDelay);
       }
     );
   };
@@ -701,14 +752,18 @@ function probeMediaOnce(cb) {
 // "Now Playing" de todo Windows (punto 2 pedido, round 11) — mismo patrón que
 // startForegroundWindowWatcher: solo tiene sentido en Windows, sondeo encadenado (no
 // setInterval a secas) para no amontonar procesos de powershell.exe si una corrida tarda de más.
+// 2500ms en vez de 2000 (punto 8 pedido, round 18: bajar consumo) — esta corrida en particular
+// carga tipos de WinRT en cada invocación (ver WINRT_MEDIA_AWAIT_HELPERS), más pesada que el
+// sondeo de pantalla completa; un cuarto de segundo extra no se nota en la barra de progreso
+// (que igual se interpola en el renderer, ver NowPlayingWidget) pero sí ahorra CPU sostenido.
 function startMediaWatcher() {
   if (process.platform !== "win32") return;
   const poll = () => {
     if (!dockIsVisibleForBackgroundProbes()) {
-      mediaProbeTimer = setTimeout(poll, 2000);
+      mediaProbeTimer = setTimeout(poll, 2500);
       return;
     }
-    probeMediaOnce(() => { mediaProbeTimer = setTimeout(poll, 2000); });
+    probeMediaOnce(() => { mediaProbeTimer = setTimeout(poll, 2500); });
   };
   poll();
 }
@@ -915,8 +970,11 @@ Write-Output ($result | ConvertTo-Json -Compress)
 `
 ).trim();
 
-function buildVolumeControlScript(action) {
+function buildVolumeControlScript(action, level) {
   // Paso del 5% por toque de +/- (igual que las teclas físicas de volumen de muchos teclados).
+  // "set" (punto 7 pedido, round 18: slider de volumen de verdad, no solo +/-) manda un nivel
+  // absoluto 0-1 ya calculado del lado del renderer (ver DockApp.tsx), arrastrando el slider.
+  const setLevel = Math.min(1, Math.max(0, Number(level) || 0));
   return (
     WINRT_VOLUME_HELPERS +
     `
@@ -925,6 +983,8 @@ try {
   ${
     action === "mute"
       ? `$muted = $false; $vol.GetMute([ref]$muted); $vol.SetMute((-not $muted), [Guid]::Empty) | Out-Null`
+      : action === "set"
+      ? `$vol.SetMasterVolumeLevelScalar([float]${setLevel}, [Guid]::Empty) | Out-Null`
       : `$level = 0.0
   $vol.GetMasterVolumeLevelScalar([ref]$level)
   $step = 0.05
@@ -966,26 +1026,28 @@ function probeSystemOnce(cb) {
   );
 }
 
+// 4000ms en vez de 3000 (punto 8 pedido, round 18: bajar consumo) — volumen/portapapeles/captura
+// no necesitan ser instantáneos a ese nivel de detalle.
 function startSystemWatcher() {
   if (process.platform !== "win32") return;
   const poll = () => {
     if (!dockIsVisibleForBackgroundProbes()) {
-      systemProbeTimer = setTimeout(poll, 3000);
+      systemProbeTimer = setTimeout(poll, 4000);
       return;
     }
-    probeSystemOnce(() => { systemProbeTimer = setTimeout(poll, 3000); });
+    probeSystemOnce(() => { systemProbeTimer = setTimeout(poll, 4000); });
   };
   poll();
 }
 
-function runVolumeControl(action, onDone) {
+function runVolumeControl(action, level, onDone) {
   if (process.platform !== "win32") {
     onDone?.();
     return;
   }
   execFile(
     "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", buildVolumeControlScript(action)],
+    ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", buildVolumeControlScript(action, level)],
     { windowsHide: true, timeout: 3000 },
     () => onDone?.()
   );
@@ -1117,8 +1179,10 @@ ipcMain.on("dock-media-control", (_event, action) => {
 // Volumen (punto pedido, round 14) — mismo patrón que dock-media-control: un proceso de
 // PowerShell aparte para la acción, y al terminar un sondeo extra inmediato (en vez de esperar los
 // 3s normales de startSystemWatcher) para que el dock vea el nuevo nivel al toque.
-ipcMain.on("dock-volume-control", (_event, action) => {
-  runVolumeControl(action, () => {
+ipcMain.on("dock-volume-control", (_event, payload) => {
+  const action = typeof payload === "string" ? payload : payload?.action;
+  const level = typeof payload === "string" ? undefined : payload?.level;
+  runVolumeControl(action, level, () => {
     lastSystemStateKey = null;
     probeSystemOnce(() => {});
   });
