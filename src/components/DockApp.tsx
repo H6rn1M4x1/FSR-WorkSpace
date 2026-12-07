@@ -473,6 +473,7 @@ function NowPlayingWidget({
   volumePercent,
   muted,
   onVolumeChange,
+  onMuteToggle,
 }: {
   media: MediaInfo | null;
   theme: Theme;
