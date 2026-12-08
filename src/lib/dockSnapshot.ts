@@ -77,6 +77,18 @@ export interface DockItem {
   // Monto en pesos, solo cuando el ítem es de Finanzas — para mostrarlo destacado en la tarjeta de
   // detalle (ver DockApp.tsx), igual que la referencia que pasó el usuario.
   amount?: number;
+  // Solo para kind "medicamento" (punto 2 pedido, round 18): "copiá el estilo de cómo se muestra
+  // la información dentro de las tablas en dispositivos móviles" — esa tarjeta (ver HealthView.tsx)
+  // muestra mg/cantidad/unidad/consumo diario como campos separados, no mezclados en el título como
+  // hacía esto antes.
+  medication?: {
+    mg: number;
+    cantidad: number;
+    unidadMedida: string;
+    consumoDiario: number;
+    estado: string;
+    imagen?: string;
+  };
 }
 
 export interface DockSnapshot {
@@ -192,14 +204,22 @@ export function buildDockSnapshot(params: {
     .filter((m) => m.estado === "Consumiendo")
     .map((m) => ({
       id: m.id,
-      title: `${m.marca}${m.mg ? ` ${m.mg}mg` : ""}`,
-      subtitle: m.consumoDiario ? `${m.consumoDiario}/día` : "En tratamiento",
+      title: m.marca,
+      subtitle: m.droga || "",
       dateOnly: "",
       overdue: false,
       isToday: false,
       done: false,
       kind: "medicamento" as const,
       section: "salud" as const,
+      medication: {
+        mg: m.mg || 0,
+        cantidad: m.cantidad || 0,
+        unidadMedida: m.unidadMedida || "Comprimidos",
+        consumoDiario: m.consumoDiario || 0,
+        estado: m.estado,
+        imagen: m.imagen || undefined,
+      },
     }));
 
   const academico: DockItem[] = [];

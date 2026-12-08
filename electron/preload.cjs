@@ -95,7 +95,9 @@ contextBridge.exposeInMainWorld("FSR_ELECTRON_DOCK", {
     ipcRenderer.on("dock-system-update", listener);
     return () => ipcRenderer.removeListener("dock-system-update", listener);
   },
-  volumeControl: (action) => ipcRenderer.send("dock-volume-control", action),
+  // "set" + level (punto 7 pedido, round 18: slider de volumen de verdad) manda un payload
+  // {action, level}; "up"/"down"/"mute" siguen mandando solo el string, por compatibilidad.
+  volumeControl: (action, level) => ipcRenderer.send("dock-volume-control", level !== undefined ? { action, level } : action),
   // Usado por la ventana principal (src/App.tsx) para enterarse de que el dock pidió abrir el
   // formulario de alta/edición de una categoría — ver dock-quick-add/dock-quick-edit más arriba.
   onQuickAdd: (callback) => {

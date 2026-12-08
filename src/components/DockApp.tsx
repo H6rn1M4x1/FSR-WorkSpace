@@ -125,7 +125,8 @@ interface DockBridge {
   onBatteryUpdate: (cb: (payload: BatteryInfo) => void) => () => void;
   // Resto de las funciones de Dynamic Island for Windows (punto pedido, round 14).
   onSystemUpdate: (cb: (payload: SystemInfo) => void) => () => void;
-  volumeControl: (action: "up" | "down" | "mute") => void;
+  // "set" + level 0-1 (punto 7 pedido, round 18: slider de volumen de verdad, no solo +/-).
+  volumeControl: (action: "up" | "down" | "mute" | "set", level?: number) => void;
   // Fuerza al dock a mostrarse un rato aunque algo esté en pantalla completa tapándolo (punto 3
   // pedido, round 13) — igual mecanismo que ya usan las notificaciones de la agenda (dock-notify en
   // electron/main.cjs), generalizado para cualquier aviso que se origine DENTRO del propio dock
@@ -208,7 +209,9 @@ const WHEEL_SECTION_THRESHOLD = 60;
 const WHEEL_SECTION_LOCK_MS = 220;
 
 const COLLAPSED_SIZE = { width: 200, height: 40 };
-const EXPANDED_SIZE = { width: 680, height: 500 };
+// Alto subido (punto 4 pedido, round 18): con 500 los íconos de monitor/abrir-app completa debajo
+// del calendario quedaban cortados/a medio mostrar en la barra lateral.
+const EXPANDED_SIZE = { width: 680, height: 560 };
 // Tamaño del aviso que se abre solo ante una notificación (punto 2 pedido, round 6) — "en
 // pequeño", no el panel expandido entero.
 const NOTIF_TOAST_SIZE = { width: 320, height: 104 };
@@ -467,12 +470,26 @@ function NowPlayingWidget({
   theme,
   onControl,
   isDark,
+  volumePercent,
+  muted,
+  onVolumeChange,
+  onMuteToggle,
 }: {
   media: MediaInfo | null;
   theme: Theme;
   onControl: (action: "playpause" | "next" | "previous") => void;
   isDark: boolean;
+  // Slider de volumen real (punto 7 pedido, round 18) — null mientras no llegó ningún sondeo de
+  // sistema todavía (ver SystemInfo en electron/main.cjs).
+  volumePercent?: number;
+  muted?: boolean;
+  onVolumeChange: (percent: number) => void;
+  onMuteToggle: () => void;
 }) {
+  // Mientras se arrastra el slider, se muestra el valor LOCAL (no el que vuelva a mandar el
+  // próximo sondeo de 3s, que todavía no sabe del cambio recién hecho) — se vuelve a seguir el
+  // valor real apenas se suelta.
+  const [draggingVolume, setDraggingVolume] = useState<number | null>(null);
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const lyricsKeyRef = useRef<string>("");
   const anchorRef = useRef<{ position: number; at: number } | null>(null);
@@ -534,24 +551,38 @@ function NowPlayingWidget({
 
   const thumbnailUri = mediaThumbnailUri(media);
 
+  // Clave de "qué suena ahora" — cambia con el tema, no con cada sondeo (punto 7 pedido, round 18:
+  // transiciones más vivas al cambiar de canción, al estilo "track-change animations" del isla de
+  // referencia) — portada y título/artista entran con una leve animación en vez de pisarse en seco.
+  const trackKey = `${media.title ?? ""}|${media.artist ?? ""}`;
+
   return (
     <div className={`mx-3 mt-3 p-3 rounded-xl border ${theme.border} ${theme.solidBlock} shrink-0`}>
-      <div className="flex items-center gap-2.5">
-        {thumbnailUri ? (
-          <img src={thumbnailUri} alt="" className="w-9 h-9 rounded-lg object-cover shrink-0" />
-        ) : (
-          <div className="w-9 h-9 rounded-lg bg-primary/15 flex items-center justify-center shrink-0">
-            <Logo darkMode={isDark} size="sm" />
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.div
+          key={trackKey}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ type: "spring", stiffness: 400, damping: 32 }}
+          className="flex items-center gap-2.5"
+        >
+          {thumbnailUri ? (
+            <img src={thumbnailUri} alt="" className="w-9 h-9 rounded-lg object-cover shrink-0" />
+          ) : (
+            <div className="w-9 h-9 rounded-lg bg-primary/15 flex items-center justify-center shrink-0">
+              <Logo darkMode={isDark} size="sm" />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-bold truncate">{media.title || "Reproduciendo"}</p>
+            <p className="text-xs text-zinc-500 truncate">
+              {media.artist || "—"}
+              {prettyAppId(media.appId) && <span className="opacity-70"> · {prettyAppId(media.appId)}</span>}
+            </p>
           </div>
-        )}
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold truncate">{media.title || "Reproduciendo"}</p>
-          <p className="text-xs text-zinc-500 truncate">
-            {media.artist || "—"}
-            {prettyAppId(media.appId) && <span className="opacity-70"> · {prettyAppId(media.appId)}</span>}
-          </p>
-        </div>
-      </div>
+        </motion.div>
+      </AnimatePresence>
 
       {currentLyric && <p className="text-xs text-primary font-semibold mt-2 text-center truncate">{currentLyric}</p>}
 
@@ -599,6 +630,43 @@ function NowPlayingWidget({
           <SkipForward className="w-4 h-4" />
         </button>
       </div>
+
+      {/* Slider de volumen real (punto 7 pedido, round 18) — antes solo había +/-/mute por toasts
+          reaccionando a las teclas físicas; esto permite arrastrar a un nivel exacto desde acá. */}
+      {typeof volumePercent === "number" && (
+        <div className="flex items-center gap-2 mt-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              uiSounds.click();
+              onMuteToggle();
+            }}
+            className={`p-1 rounded-lg cursor-pointer shrink-0 ${theme.hover}`}
+          >
+            {muted ? <VolumeX className="w-3.5 h-3.5 text-zinc-500" /> : <Volume2 className="w-3.5 h-3.5 text-zinc-500" />}
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={draggingVolume ?? (muted ? 0 : volumePercent)}
+            onChange={(e) => setDraggingVolume(Number(e.target.value))}
+            onMouseUp={(e) => {
+              const value = Number((e.target as HTMLInputElement).value);
+              setDraggingVolume(null);
+              onVolumeChange(value);
+            }}
+            onTouchEnd={(e) => {
+              const value = Number((e.target as HTMLInputElement).value);
+              setDraggingVolume(null);
+              onVolumeChange(value);
+            }}
+            className="flex-1 h-1 rounded-full appearance-none cursor-pointer accent-primary"
+            style={{ background: "transparent" }}
+          />
+          <span className="text-[10px] text-zinc-500 tabular-nums w-7 text-right shrink-0">{muted ? 0 : draggingVolume ?? volumePercent}%</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -904,6 +972,53 @@ function ScreenshotToastContent({ fileName }: { fileName?: string }) {
   );
 }
 
+// Tarjeta de medicamento (punto 2 pedido, round 18): copia el estilo de la tarjeta mobile de
+// Salud > Medicación (ver HealthView.tsx, el .map de filteredMeds) — imagen/ícono + marca + badge
+// de estado arriba, droga como subtítulo, mg/cantidad/consumo diario en una fila — en vez del
+// tratamiento genérico de ItemRow (pensado para pendientes con fecha/monto, no para una ficha de
+// medicamento "en tratamiento").
+function MedicationCard({ item, index, theme }: { item: DockItem; index: number; theme: Theme }) {
+  const med = item.medication;
+  if (!med) return null;
+  const statusTone =
+    med.estado === "Consumiendo" ? "bg-primary/15 text-primary" : med.estado === "Dejo de Consumir" ? "bg-red-500/15 text-red-400" : theme.subtle;
+  return (
+    <motion.div
+      onHoverStart={() => uiSounds.hover()}
+      whileHover={{ scale: 1.012 }}
+      initial={{ opacity: 0, y: 10 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, margin: "0px 0px -10% 0px" }}
+      transition={{ duration: 0.25, delay: Math.min(index, 8) * 0.035 }}
+      className={`rounded-xl border ${theme.border} ${theme.solidBlock} p-3`}
+    >
+      <div className="flex items-start gap-2.5 mb-2">
+        {med.imagen ? (
+          <img src={med.imagen} alt={item.title} className="w-9 h-9 rounded-lg object-cover shrink-0" referrerPolicy="no-referrer" />
+        ) : (
+          <div className="w-9 h-9 rounded-lg bg-primary/15 flex items-center justify-center shrink-0">
+            <HeartPulse className="w-4 h-4 text-primary" />
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-bold text-sm truncate">{item.title}</p>
+            <span className={`text-[8px] font-black uppercase tracking-wider rounded-full px-1.5 py-0.5 shrink-0 ${statusTone}`}>{med.estado}</span>
+          </div>
+          {item.subtitle && <p className="text-[11px] text-zinc-500 truncate">{item.subtitle}</p>}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-zinc-500">
+        <span className="font-mono font-bold">{med.mg} mg</span>
+        <span>
+          Cant.: {med.cantidad} {med.unidadMedida}
+        </span>
+        <span className="font-bold text-primary">Diario: {med.consumoDiario}</span>
+      </div>
+    </motion.div>
+  );
+}
+
 // Tarjeta de cada nota (punto 1 pedido, round 5): mismo estilo visual que ya tiene Finanzas en la
 // app real (categoría/estado arriba, ícono + título, fecha, monto si corresponde, botones de
 // acción) — pero aplicado DIRECTO en la lista de cada sección, no solo al abrir un detalle aparte.
@@ -1163,6 +1278,16 @@ export default function DockApp() {
   const [displays, setDisplays] = useState<DockDisplayOption[]>([]);
   const [showDisplayMenu, setShowDisplayMenu] = useState(false);
   const todayStr = useMemo(() => getLocalDateString(), []);
+  // Hora del estado de reposo (punto 5 pedido, round 18) — separado de LiveClock (que solo se
+  // monta en el panel expandido, Inicio): este tiene que seguir actualizándose con el dock
+  // colapsado, que es su estado la mayor parte del tiempo.
+  const [collapsedTime, setCollapsedTime] = useState(() => new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }));
+  useEffect(() => {
+    const id = setInterval(() => {
+      setCollapsedTime(new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }));
+    }, 15000);
+    return () => clearInterval(id);
+  }, []);
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [calendarMonth, setCalendarMonth] = useState(() => startOfMonth(new Date()));
   const bridgeRef = useRef<DockBridge | null>(null);
@@ -1897,8 +2022,11 @@ export default function DockApp() {
               transition={CONTENT_TRANSITION}
               className="w-full h-full flex items-center gap-2 px-3"
             >
-              <Logo darkMode={isDark} size="xs" />
-              <span className="text-sm font-semibold truncate">{statusText}</span>
+              {/* Estado de reposo (punto 5 pedido, round 18): hora + clima lado a lado, como un
+                  reloj de escritorio — reemplaza el logo+texto de estado que tenía antes. */}
+              <span className="text-sm font-bold tabular-nums shrink-0">{collapsedTime}</span>
+              <span className={`w-px h-3.5 shrink-0 ${isDark ? "bg-white/15" : "bg-black/15"}`} />
+              <WeatherMini />
               {todayPendingCount > 0 && <span className="ml-auto w-2 h-2 rounded-full bg-primary shrink-0" />}
             </motion.div>
           ) : (
@@ -1913,7 +2041,9 @@ export default function DockApp() {
               {/* Sidebar: perfil + secciones + mini calendario, flotando sobre el fondo translúcido
                   del dock (punto 4 pedido) — cada uno de estos es su propio bloque sólido (punto
                   2/3 pedidos, round 8), no una franja separada por una línea. */}
-              <div className="w-[190px] shrink-0 h-full flex flex-col p-2.5 gap-2 overflow-y-auto">
+              <div
+                className="w-[190px] shrink-0 h-full flex flex-col p-2.5 gap-2 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent,black_14px,black_calc(100%-14px),transparent)] [-webkit-mask-image:linear-gradient(to_bottom,transparent,black_14px,black_calc(100%-14px),transparent)]"
+              >
                 <div className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border ${theme.border} ${theme.solidBlock}`}>
                   {snapshot.profile.photoURL ? (
                     <img src={snapshot.profile.photoURL} alt={snapshot.profile.name} className="w-7 h-7 rounded-full object-cover shrink-0" />
@@ -1974,14 +2104,14 @@ export default function DockApp() {
                         whileHover={{ scale: 1.03 }}
                         whileTap={{ scale: 0.96 }}
                         onClick={() => handleSectionClick(key)}
-                        className={`relative flex items-center gap-2.5 px-3 py-2.5 my-0.5 rounded-2xl text-sm font-semibold shadow-sm active:shadow-inner cursor-pointer ${
+                        className={`relative flex items-center gap-2.5 px-3 py-2.5 my-0.5 rounded-lg text-sm font-semibold shadow-sm active:shadow-inner cursor-pointer ${
                           active ? "text-white" : `${theme.subtle} ${theme.navInactive} ${theme.hover}`
                         }`}
                       >
                         {active && (
                           <motion.span
                             layoutId="dockNavActivePill"
-                            className="absolute inset-0 bg-primary rounded-2xl"
+                            className="absolute inset-0 bg-primary rounded-lg"
                             transition={{ type: "spring", stiffness: 420, damping: 32 }}
                           />
                         )}
@@ -2065,7 +2195,18 @@ export default function DockApp() {
               {/* Contenido: Inicio (reloj + todo mezclado) o la sección elegida. */}
               <div className="flex-1 h-full flex flex-col min-w-0 relative">
                 {!section && <LiveClock />}
-                {!section && <NowPlayingWidget media={mediaInfo} theme={theme} onControl={handleMediaControl} isDark={isDark} />}
+                {!section && (
+                  <NowPlayingWidget
+                    media={mediaInfo}
+                    theme={theme}
+                    onControl={handleMediaControl}
+                    isDark={isDark}
+                    volumePercent={systemInfo?.volumePercent}
+                    muted={systemInfo?.muted}
+                    onVolumeChange={(percent) => bridgeRef.current?.volumeControl("set", percent / 100)}
+                    onMuteToggle={() => bridgeRef.current?.volumeControl("mute")}
+                  />
+                )}
                 {/* El foco va en Académico, no en Inicio (punto 2 pedido, round 13) — el estado
                     vive en DockApp (ver más arriba), este componente es solo la vista. */}
                 {section === "academico" && (
@@ -2110,7 +2251,9 @@ export default function DockApp() {
                   )}
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+                <div
+                  className="flex-1 overflow-y-auto p-3 space-y-1.5 [mask-image:linear-gradient(to_bottom,transparent,black_14px,black_calc(100%-14px),transparent)] [-webkit-mask-image:linear-gradient(to_bottom,transparent,black_14px,black_calc(100%-14px),transparent)]"
+                >
                   <AnimatePresence mode="popLayout">
                     <motion.div
                       key={`${section ?? "merged"}-${selectedDate}`}
@@ -2123,18 +2266,22 @@ export default function DockApp() {
                       {sectionItems.length === 0 ? (
                         <EmptyState />
                       ) : (
-                        sectionItems.map((item, index) => (
-                          <ItemRow
-                            key={item.id}
-                            item={item}
-                            index={index}
-                            done={effectiveDone(item)}
-                            theme={theme}
-                            onToggle={() => handleToggleItem(item)}
-                            onEdit={() => handleEditItem(item)}
-                            onDelete={() => handleDeleteItem(item)}
-                          />
-                        ))
+                        sectionItems.map((item, index) =>
+                          item.kind === "medicamento" ? (
+                            <MedicationCard key={item.id} item={item} index={index} theme={theme} />
+                          ) : (
+                            <ItemRow
+                              key={item.id}
+                              item={item}
+                              index={index}
+                              done={effectiveDone(item)}
+                              theme={theme}
+                              onToggle={() => handleToggleItem(item)}
+                              onEdit={() => handleEditItem(item)}
+                              onDelete={() => handleDeleteItem(item)}
+                            />
+                          )
+                        )
                       )}
 
                       {!section && selectedDate === todayStr && notifFeed.length > 0 && (
