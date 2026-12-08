@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, ipcMain, Tray, Menu, screen, nativeImage, session, globalShortcut } = require("electron");
+const { app, BrowserWindow, shell, ipcMain, Tray, Menu, screen, nativeImage, session, globalShortcut, dialog } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const { execFile } = require("child_process");
@@ -238,9 +238,24 @@ public class FsrForegroundProbe {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern short GetKeyState(int nVirtKey);
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);
   public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 }
 "@
+# FIX (round 19): "el dock no se oculta en el monitor 1 (vertical), aunque Chrome ocupe toda la
+# pantalla" — en un setup de varios monitores con DISTINTA escala de DPI entre ellos (frecuente:
+# un monitor vertical suele ser un modelo distinto al resto), GetWindowRect de un proceso que NO es
+# "per-monitor DPI aware" devuelve coordenadas viertualizadas según la escala del monitor PRINCIPAL
+# del sistema, no la del monitor real de la ventana — así, en cualquier monitor con una escala
+# DISTINTA a la principal, el rect que llega acá queda corrido/con un tamaño que no es el real, y
+# nunca coincide con el display.bounds que mide Electron (que sí es per-monitor DPI aware) por más
+# que la ventana esté perfectammente maximizada. SetThreadDpiAwarenessContext con
+# PER_MONITOR_AWARE_V2 (-4) pone a ESTE hilo de PowerShell en el mismo sistema de coordenadas que ya
+# usa Electron/Chromium, para que los rects de ventanas coincidan con los monitores reales sea cual
+# sea su escala. No se pudo probar contra un setup multi-monitor con DPI mixto de verdad (este
+# entorno es Linux) — es la forma estándar y documentada de resolver esta clase de problema, pero si
+# sigue sin andar en ese monitor puntual, es el primer lugar para revisar de nuevo.
+[FsrForegroundProbe]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
 $GW_HWNDNEXT = 2
 $windows = New-Object System.Collections.ArrayList
 $h = [FsrForegroundProbe]::GetTopWindow([IntPtr]::Zero)
@@ -1069,6 +1084,34 @@ function createTray() {
             mainWindow.show();
             mainWindow.focus();
           }
+        },
+      },
+      {
+        // Punto pedido (round 19): "el consumo de RAM y CPU sigue siendo el mismo, no hiciste
+        // nada" — la ronda anterior sí bajó la cadencia de algunos sondeos, pero sin saber DÓNDE
+        // se va la RAM de verdad (¿la ventana principal escondida? ¿el dock? ¿el proceso
+        // principal de Electron?) cualquier otro ajuste es adivinar de nuevo a ciegas. Esto usa
+        // app.getAppMetrics() (API nativa de Electron, sin PowerShell de por medio) para mostrar
+        // el desglose real por proceso — con ese dato puntual de la PC del usuario, el próximo
+        // ajuste apunta al consumidor de verdad en vez de tocar lo mismo de nuevo.
+        label: "Diagnóstico de recursos (CPU/RAM)",
+        click: () => {
+          const metrics = app.getAppMetrics();
+          const lines = metrics
+            .map((m) => {
+              const label = m.type === "Browser" ? "Proceso principal" : m.type === "GPU" ? "GPU" : m.type === "Tab" ? "Ventana/renderer" : m.type;
+              const mb = (m.memory.workingSetSize / 1024).toFixed(0);
+              const cpuPct = (m.cpu.percentCPUUsage).toFixed(1);
+              return `${label} (pid ${m.pid}): ${mb} MB, ${cpuPct}% CPU`;
+            })
+            .join("\n");
+          const totalMb = (metrics.reduce((sum, m) => sum + m.memory.workingSetSize, 0) / 1024).toFixed(0);
+          dialog.showMessageBox({
+            type: "info",
+            title: "Diagnóstico de recursos",
+            message: `Total: ${totalMb} MB entre ${metrics.length} procesos`,
+            detail: lines,
+          });
         },
       },
       { type: "separator" },
