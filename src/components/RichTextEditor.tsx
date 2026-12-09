@@ -142,10 +142,15 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
   };
 
   const handleInsertCheckbox = () => {
-    // Sin margin-right ni &nbsp;: el espacio entre el checkbox y el texto ya lo da el gap del
-    // layout flex (ver el className del área editable), así que agregar los dos a la vez dejaba
-    // un espacio doble antes de la primera palabra tipeada.
-    const html = `<div><input type="checkbox" style="cursor: pointer;" /></div>`;
+    // Sin margin-right ni &nbsp; (un espacio real visible): el espaciado ya lo da el gap del
+    // layout flex (ver el className del área editable). Pero el checkbox no puede quedar sin
+    // NINGÚN contenido después — un <div> cuyo único hijo es un elemento vacío (el checkbox) no
+    // le da al navegador un nodo de texto donde anclar el cursor en la misma línea, y en algunos
+    // navegadores (confirmado en WebView de Android) el cursor/teclado terminaba apareciendo en
+    // una línea nueva por debajo en vez de al lado del checkbox. Un espacio de ancho cero
+    // (&#8203;) resuelve ambas cosas: no se ve ni ocupa lugar, pero sí le da al cursor un lugar
+    // válido inmediatamente después del checkbox.
+    const html = `<div><input type="checkbox" style="cursor: pointer;" />&#8203;</div>`;
     execCommand("insertHTML", html);
     setMenu(null);
   };
@@ -378,7 +383,7 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
                      // (e.g. created before this fix) — inserting as a sibling of the
                      // whole editor would place it outside the editable area entirely.
                      // Fall back to inserting right at the cursor instead.
-                     const html = `<div><input type="checkbox" style="cursor: pointer;" /></div>`;
+                     const html = `<div><input type="checkbox" style="cursor: pointer;" />&#8203;</div>`;
                      execCommand("insertHTML", html);
                    } else {
                      // Insert new checklist line as a real sibling block, so it always
@@ -399,6 +404,11 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
                      newLine.appendChild(checkbox);
                      if (tailFragment.textContent && tailFragment.textContent.length > 0) {
                        newLine.appendChild(tailFragment);
+                     } else {
+                       // Espacio de ancho cero: sin esto, un checkbox sin nada después (línea
+                       // nueva vacía) le puede dejar al cursor sin un lugar válido en la misma
+                       // línea para anclarse (confirmado en WebView de Android).
+                       newLine.appendChild(document.createTextNode("​"));
                      }
                      lineDiv.insertAdjacentElement("afterend", newLine);
 
