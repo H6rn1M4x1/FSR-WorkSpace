@@ -2583,7 +2583,7 @@ export default function HomeView({
                                 {tc.informacionPersonalizada && !matchLogos && (
                                   <DetailBlock icon={FileText} label="Información Personalizada" span>
                                     <div
-                                      className="italic prose dark:prose-invert prose-sm max-h-[120px] overflow-y-auto [&_*]:!text-[11px]"
+                                      className="italic prose dark:prose-invert prose-sm max-h-[120px] overflow-y-auto [&_*]:!text-[11px] [&_div:has(input[type=checkbox])]:flex [&_div:has(input[type=checkbox])]:items-start [&_div:has(input[type=checkbox])]:gap-1.5 [&_div:has(input[type=checkbox])]:my-1.5 [&_div:has(input[type=checkbox])]:leading-snug [&_input[type=checkbox]]:mt-[3px]"
                                       dangerouslySetInnerHTML={{ __html: tc.informacionPersonalizada }}
                                     />
                                   </DetailBlock>

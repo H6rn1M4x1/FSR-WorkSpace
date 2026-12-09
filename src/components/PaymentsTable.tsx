@@ -2062,7 +2062,7 @@ export default function PaymentsTable({
                   {detailPayment.dondePagar && (
                     <DetailBlock icon={MapPin} label="Dónde Pagar" span>
                       <div
-                        className="prose dark:prose-invert prose-sm max-w-none [&_*]:!text-inherit"
+                        className="prose dark:prose-invert prose-sm max-w-none [&_*]:!text-inherit [&_div:has(input[type=checkbox])]:flex [&_div:has(input[type=checkbox])]:items-start [&_div:has(input[type=checkbox])]:gap-1.5 [&_div:has(input[type=checkbox])]:my-1.5 [&_div:has(input[type=checkbox])]:leading-snug [&_input[type=checkbox]]:mt-[3px]"
                         dangerouslySetInnerHTML={{ __html: detailPayment.dondePagar }}
                       />
                     </DetailBlock>

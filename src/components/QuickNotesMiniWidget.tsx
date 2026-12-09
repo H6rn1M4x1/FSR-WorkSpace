@@ -182,7 +182,7 @@ export function QuickNotesMiniWidget({
                     // en vez de recortarlo sin forma de verlo.
                     <div className="flex-1 min-h-0 overflow-y-auto">
                       <InteractiveRichText
-                        className="rich-text-content prose prose-sm dark:prose-invert max-w-none text-xs text-zinc-600 dark:text-zinc-400 [&_*]:text-xs [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0 [&_ol_ol]:list-[lower-alpha] [&_div:has(input[type=checkbox])]:flex [&_div:has(input[type=checkbox])]:items-start [&_div:has(input[type=checkbox])]:gap-1.5 [&_div:has(input[type=checkbox])]:my-1.5 [&_div:has(input[type=checkbox])]:leading-snug"
+                        className="rich-text-content prose prose-sm dark:prose-invert max-w-none text-xs text-zinc-600 dark:text-zinc-400 [&_*]:text-xs [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0 [&_ol_ol]:list-[lower-alpha] [&_div:has(input[type=checkbox])]:flex [&_div:has(input[type=checkbox])]:items-start [&_div:has(input[type=checkbox])]:gap-1.5 [&_div:has(input[type=checkbox])]:my-1.5 [&_div:has(input[type=checkbox])]:leading-snug [&_input[type=checkbox]]:mt-[3px]"
                         html={note.text}
                         onToggleCheckbox={(newHtml) => handleToggleCheckbox(note.id, newHtml)}
                       />
@@ -265,7 +265,7 @@ export function QuickNotesMiniWidget({
                   </div>
 
                   <InteractiveRichText
-                    className="rich-text-content prose dark:prose-invert prose-sm max-w-none text-sm text-zinc-900 dark:text-white [&_ol_ol]:list-[lower-alpha]"
+                    className="rich-text-content prose dark:prose-invert prose-sm max-w-none text-sm text-zinc-900 dark:text-white [&_ol_ol]:list-[lower-alpha] [&_div:has(input[type=checkbox])]:flex [&_div:has(input[type=checkbox])]:items-start [&_div:has(input[type=checkbox])]:gap-1.5 [&_div:has(input[type=checkbox])]:my-1.5 [&_div:has(input[type=checkbox])]:leading-snug [&_input[type=checkbox]]:mt-[3px]"
                     html={draft.text || "<p class='text-zinc-400 italic'>Nota vacía.</p>"}
                     onToggleCheckbox={(newHtml) => handleToggleCheckbox(expandedNote.id, newHtml)}
                   />
