@@ -176,14 +176,14 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
               exit={{ height: 0, opacity: 0 }}
               className={`flex items-center flex-wrap gap-1 p-2 border-b ${rowBorderClass}`}
             >
-              <button type="button" onClick={() => execCommand("formatBlock", "H1")} className={`p-1.5 rounded transition-colors ${iconBtnClass}`} title="Título 1"><Heading1 className="w-4 h-4" /></button>
-              <button type="button" onClick={() => execCommand("formatBlock", "H2")} className={`p-1.5 rounded transition-colors ${iconBtnClass}`} title="Título 2"><Heading2 className="w-4 h-4" /></button>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => execCommand("formatBlock", "H1")} className={`p-1.5 rounded transition-colors ${iconBtnClass}`} title="Título 1"><Heading1 className="w-4 h-4" /></button>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => execCommand("formatBlock", "H2")} className={`p-1.5 rounded transition-colors ${iconBtnClass}`} title="Título 2"><Heading2 className="w-4 h-4" /></button>
               <div className={`w-px h-4 mx-1 ${dividerClass}`}></div>
-              <button type="button" onClick={() => execCommand("bold")} className={`p-1.5 rounded transition-colors ${iconBtnClass}`} title="Negrita"><Bold className="w-4 h-4" /></button>
-              <button type="button" onClick={() => execCommand("italic")} className={`p-1.5 rounded transition-colors ${iconBtnClass}`} title="Cursiva"><Italic className="w-4 h-4" /></button>
-              <button type="button" onClick={() => execCommand("underline")} className={`p-1.5 rounded transition-colors ${iconBtnClass}`} title="Subrayado"><Underline className="w-4 h-4" /></button>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => execCommand("bold")} className={`p-1.5 rounded transition-colors ${iconBtnClass}`} title="Negrita"><Bold className="w-4 h-4" /></button>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => execCommand("italic")} className={`p-1.5 rounded transition-colors ${iconBtnClass}`} title="Cursiva"><Italic className="w-4 h-4" /></button>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => execCommand("underline")} className={`p-1.5 rounded transition-colors ${iconBtnClass}`} title="Subrayado"><Underline className="w-4 h-4" /></button>
               <div className={`w-px h-4 mx-1 ${dividerClass}`}></div>
-              <button type="button" onClick={() => execCommand("removeFormat")} className={`p-1.5 rounded transition-colors ml-auto ${iconBtnClass}`} title="Limpiar formato"><RemoveFormatting className="w-4 h-4" /></button>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => execCommand("removeFormat")} className={`p-1.5 rounded transition-colors ml-auto ${iconBtnClass}`} title="Limpiar formato"><RemoveFormatting className="w-4 h-4" /></button>
             </motion.div>
           )}
         </AnimatePresence>
@@ -201,6 +201,7 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
                 <button
                   key={color}
                   type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => execCommand("foreColor", color)}
                   className={`w-5 h-5 rounded-full border cursor-pointer shadow-sm hover:scale-110 transition-transform ${darkToolbar ? "border-white/20" : "border-slate-300 dark:border-zinc-700"}`}
                   style={{ backgroundColor: color }}
@@ -220,10 +221,10 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
               exit={{ height: 0, opacity: 0 }}
               className={`flex items-center flex-wrap gap-1 p-2 border-b ${rowBorderClass}`}
             >
-              <button type="button" onClick={() => execCommand("insertUnorderedList")} className={`p-1.5 rounded transition-colors flex items-center gap-1 text-xs font-medium ${iconBtnClass}`} title="Lista de viñetas"><List className="w-4 h-4" /> Viñetas</button>
-              <button type="button" onClick={() => execCommand("insertOrderedList")} className={`p-1.5 rounded transition-colors flex items-center gap-1 text-xs font-medium ${iconBtnClass}`} title="Lista numerada"><ListOrdered className="w-4 h-4" /> Numerada</button>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => execCommand("insertUnorderedList")} className={`p-1.5 rounded transition-colors flex items-center gap-1 text-xs font-medium ${iconBtnClass}`} title="Lista de viñetas"><List className="w-4 h-4" /> Viñetas</button>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => execCommand("insertOrderedList")} className={`p-1.5 rounded transition-colors flex items-center gap-1 text-xs font-medium ${iconBtnClass}`} title="Lista numerada"><ListOrdered className="w-4 h-4" /> Numerada</button>
               <div className={`w-px h-4 mx-1 ${dividerClass}`}></div>
-              <button type="button" onClick={handleInsertCheckbox} className={`p-1.5 rounded transition-colors flex items-center gap-1 text-xs font-medium ${iconBtnClass}`} title="Casilla de verificación"><CheckSquare className="w-4 h-4" /> Checkbox</button>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={handleInsertCheckbox} className={`p-1.5 rounded transition-colors flex items-center gap-1 text-xs font-medium ${iconBtnClass}`} title="Casilla de verificación"><CheckSquare className="w-4 h-4" /> Checkbox</button>
             </motion.div>
           )}
         </AnimatePresence>
@@ -248,6 +249,7 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
         <div className="flex items-center flex-wrap gap-1 p-1.5">
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => setMenu("format")}
             className={`p-2 rounded-lg transition-colors ${showFormatMenu ? iconBtnActiveClass : iconBtnClass}`}
             title="Formato de texto"
@@ -256,6 +258,7 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
           </button>
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => setMenu("color")}
             className={`p-2 rounded-lg transition-colors ${showColorMenu ? iconBtnActiveClass : iconBtnClass}`}
             title="Color de texto"
@@ -267,6 +270,7 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
 
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => setMenu("list")}
             className={`p-2 rounded-lg transition-colors ${showListMenu ? iconBtnActiveClass : iconBtnClass}`}
             title="Viñetas, numeración o casillas"
@@ -277,6 +281,7 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
           {(onShareClick || shareMenuContent) && (
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 if (shareMenuContent) setMenu("share");
                 else onShareClick?.();
@@ -290,6 +295,7 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
 
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={handleAddImage}
             className={`p-2 rounded-lg transition-colors ${iconBtnClass}`}
             title="Adjuntar imagen o archivo"
