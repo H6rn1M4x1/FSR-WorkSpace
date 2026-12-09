@@ -125,6 +125,7 @@ const TABLES: Record<string, TableConfig> = {
       estado: item.estado ?? null,
       funcion_tratamiento: item.funcionTratamiento ?? null,
       fecha_inicio: item.fechaInicio ?? null,
+      indicaciones: item.indicaciones ?? null,
     }),
     fromRow: (row) => {
       const out: Row = {
@@ -140,6 +141,7 @@ const TABLES: Record<string, TableConfig> = {
       put(out, "imagen", row.imagen);
       put(out, "funcionTratamiento", row.funcion_tratamiento);
       put(out, "fechaInicio", row.fecha_inicio);
+      put(out, "indicaciones", row.indicaciones);
       return out;
     },
   },
