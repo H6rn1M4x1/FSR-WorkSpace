@@ -70,8 +70,14 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
   }, [value]);
 
   const execCommand = (command: string, arg?: string) => {
-    document.execCommand(command, false, arg);
+    // El foco se establece ANTES de ejecutar el comando — si el editor nunca había tenido foco
+    // (ej: recién se abrió un formulario vacío y se va directo a un botón de la barra sin haber
+    // tocado el área de texto primero), document.execCommand no tiene ninguna selección donde
+    // insertar y falla en silencio (no hace nada), así que el usuario tenía que hacer click dos
+    // veces: la primera solo establecía el foco como efecto secundario, recién la segunda
+    // encontraba una selección válida y funcionaba.
     editorRef.current?.focus();
+    document.execCommand(command, false, arg);
     if (editorRef.current) {
       onChange(editorRef.current.innerHTML);
     }
@@ -136,7 +142,10 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
   };
 
   const handleInsertCheckbox = () => {
-    const html = `<div><input type="checkbox" style="margin-right: 6px; cursor: pointer;" />&nbsp;</div>`;
+    // Sin margin-right ni &nbsp;: el espacio entre el checkbox y el texto ya lo da el gap del
+    // layout flex (ver el className del área editable), así que agregar los dos a la vez dejaba
+    // un espacio doble antes de la primera palabra tipeada.
+    const html = `<div><input type="checkbox" style="cursor: pointer;" /></div>`;
     execCommand("insertHTML", html);
     setMenu(null);
   };
@@ -369,7 +378,7 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
                      // (e.g. created before this fix) — inserting as a sibling of the
                      // whole editor would place it outside the editable area entirely.
                      // Fall back to inserting right at the cursor instead.
-                     const html = `<div><input type="checkbox" style="margin-right: 6px; cursor: pointer;" />&nbsp;</div>`;
+                     const html = `<div><input type="checkbox" style="cursor: pointer;" /></div>`;
                      execCommand("insertHTML", html);
                    } else {
                      // Insert new checklist line as a real sibling block, so it always
@@ -386,13 +395,10 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
                      const newLine = document.createElement("div");
                      const checkbox = document.createElement("input");
                      checkbox.type = "checkbox";
-                     checkbox.style.marginRight = "6px";
                      checkbox.style.cursor = "pointer";
                      newLine.appendChild(checkbox);
                      if (tailFragment.textContent && tailFragment.textContent.length > 0) {
                        newLine.appendChild(tailFragment);
-                     } else {
-                       newLine.appendChild(document.createTextNode(" "));
                      }
                      lineDiv.insertAdjacentElement("afterend", newLine);
 
