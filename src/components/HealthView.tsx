@@ -21,6 +21,8 @@ import AnimatedList from "./AnimatedList";
 import { PillFilterBar } from "./PillFilterBar";
 import { ConfirmationModal } from "./ConfirmationModal";
 import { DetailModal, DetailBlock, DetailBlockGrid } from "./DetailModal";
+import { RichTextEditor } from "./RichTextEditor";
+import { InteractiveRichText } from "./InteractiveRichText";
 import { LocationPickerMap } from "./LocationPickerMap";
 import { ReverseGeocodedAddress } from "./ReverseGeocodedAddress";
 import { calculateIngredientCalories, calcularNutricionPlato, getIngredientWeight, getIngredientNutriVal, getCalorieDensity } from "../lib/calories";
@@ -2356,6 +2358,7 @@ export default function HealthView({
   const [detFechaInicio, setDetFechaInicio] = useState(
     () => new Date().toISOString().split("T")[0],
   );
+  const [detIndicaciones, setDetIndicaciones] = useState<string>("");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -2598,6 +2601,7 @@ export default function HealthView({
     setDetEstado("Sin Determinacion de Consumo");
     setDetFuncionTratamiento("Quimioterapia");
     setDetFechaInicio(new Date().toISOString().split("T")[0]);
+    setDetIndicaciones("");
     setShowDetailedModal(true);
   };
 
@@ -2664,6 +2668,7 @@ export default function HealthView({
     setDetEstado(med.estado);
     setDetFuncionTratamiento(med.funcionTratamiento || "Quimioterapia");
     setDetFechaInicio(med.fechaInicio || new Date().toISOString().split("T")[0]);
+    setDetIndicaciones(med.indicaciones || "");
     setShowDetailedModal(true);
   };
 
@@ -2718,6 +2723,7 @@ export default function HealthView({
         estado: detEstado || "Sin Determinacion de Consumo",
         funcionTratamiento: detFuncionTratamiento || "Quimioterapia",
         fechaInicio: detFechaInicio || new Date().toISOString().split("T")[0],
+        indicaciones: detIndicaciones || "",
       };
 
       console.log('2. Intentando guardar en Firestore los datos:', { ...medItem });
@@ -9338,6 +9344,17 @@ export default function HealthView({
 
                   <div>
                     <label className="block text-[10px] font-bold text-slate-400 dark:text-zinc-500 uppercase tracking-widest mb-1">
+                      Indicaciones
+                    </label>
+                    <RichTextEditor
+                      value={detIndicaciones}
+                      onChange={setDetIndicaciones}
+                      placeholder="Agrega indicaciones, horarios, recomendaciones..."
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-400 dark:text-zinc-500 uppercase tracking-widest mb-1">
                       Imagen del Medicamento
                     </label>
                     <div className="flex items-center gap-4 bg-slate-50 dark:bg-black/20 p-3 rounded-2xl border border-slate-200 dark:border-zinc-800/40">
@@ -10508,6 +10525,21 @@ export default function HealthView({
                 {detailMed.fechaInicio && (
                   <DetailBlock icon={Calendar} label="Inicio de Tratamiento">
                     {formatFechaDMY(detailMed.fechaInicio)}
+                  </DetailBlock>
+                )}
+                {detailMed.indicaciones && (
+                  <DetailBlock icon={FileText} label="Indicaciones" span>
+                    <InteractiveRichText
+                      className="italic prose dark:prose-invert prose-sm max-h-[160px] overflow-y-auto [&_*]:!text-[11px]"
+                      html={detailMed.indicaciones}
+                      onToggleCheckbox={(newHtml) => {
+                        const updated = { ...detailMed, indicaciones: newHtml };
+                        setMedicamentosDetallados((prev) =>
+                          prev.map((m) => (m.id === updated.id ? updated : m)),
+                        );
+                        saveItemToFirestore(userId, "medicamentos_detallados", updated);
+                      }}
+                    />
                   </DetailBlock>
                 )}
               </DetailBlockGrid>

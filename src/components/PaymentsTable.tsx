@@ -522,6 +522,7 @@ export default function PaymentsTable({
   const defaultDates = getDefaultMonthDates();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("Todos");
+  const [selectedStatus, setSelectedStatus] = useState("Todos");
   const [startDate, setStartDate] = useState(defaultDates.startDate);
   const [endDate, setEndDate] = useState(defaultDates.endDate);
 
@@ -563,6 +564,18 @@ export default function PaymentsTable({
     new Set(["Todos", ...baseCategories, ...uniqueCategoriesFromPayments]),
   ).filter(Boolean);
 
+  // Misma lógica de "estado" que ya calculaba cada fila de la tabla inline — se extrajo para no
+  // duplicarla en la tarjeta de mobile, y también se usa para el filtro por estado.
+  const computeEstado = (p: DetailedPayment): string => {
+    const today = new Date().toISOString().split("T")[0];
+    if ((p.pago && p.pagoRecurrente) || (p.pago && p.fechaVencimiento < today)) return "Pagado";
+    if (p.pago && !p.pagoRecurrente) return "Cancelado";
+    if (!p.pago && p.fechaVencimiento === today) return "Vencimiento";
+    if (p.pago) return "Pagado";
+    return "Pendiente de Pago";
+  };
+  const allStatuses = ["Todos", "Pendiente de Pago", "Vencimiento", "Pagado", "Cancelado"];
+
   const filteredPayments = React.useMemo(() => {
     return payments
       .filter((p) => {
@@ -576,6 +589,9 @@ export default function PaymentsTable({
 
         const matchesCategory =
           selectedCategory === "Todos" || p.categoria === selectedCategory;
+
+        const matchesStatus =
+          selectedStatus === "Todos" || computeEstado(p) === selectedStatus;
 
         let matchesDate = true;
         if (p.fechaVencimiento) {
@@ -592,20 +608,29 @@ export default function PaymentsTable({
           }
         }
 
-        return matchesSearch && matchesCategory && matchesDate;
+        return matchesSearch && matchesCategory && matchesStatus && matchesDate;
       })
       .sort((a, b) => {
         const dateA = a.fechaVencimiento || "";
         const dateB = b.fechaVencimiento || "";
         return dateA.localeCompare(dateB);
       });
-  }, [payments, searchQuery, selectedCategory, startDate, endDate]);
+  }, [payments, searchQuery, selectedCategory, selectedStatus, startDate, endDate]);
 
   const totalPages = Math.ceil(filteredPayments.length / pageSize) || 1;
   const paginatedPayments = React.useMemo(() => {
     const start = (currentPage - 1) * pageSize;
     return filteredPayments.slice(start, start + pageSize);
   }, [filteredPayments, currentPage, pageSize]);
+
+  // Si un filtro reduce la cantidad de páginas disponibles y currentPage queda fuera de rango
+  // (ej: estaba en la página 7 y ahora solo hay 2), hay que volver a una página válida en vez de
+  // mostrar una lista vacía.
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [totalPages, currentPage]);
 
   // Opens a stored file. Plain http(s) links (Google Drive) open directly, but base64
   // data: URLs often show a blank tab if opened via a normal link — browsers restrict
@@ -933,17 +958,6 @@ export default function PaymentsTable({
     }
   };
 
-  // Misma lógica de "estado" que ya calculaba cada fila de la tabla inline — se extrajo para no
-  // duplicarla en la tarjeta de mobile.
-  const computeEstado = (p: DetailedPayment): string => {
-    const today = new Date().toISOString().split("T")[0];
-    if ((p.pago && p.pagoRecurrente) || (p.pago && p.fechaVencimiento < today)) return "Pagado";
-    if (p.pago && !p.pagoRecurrente) return "Cancelado";
-    if (!p.pago && p.fechaVencimiento === today) return "Vencimiento";
-    if (p.pago) return "Pagado";
-    return "Pendiente de Pago";
-  };
-
   // --- Bloques del formulario de Agregar Pago, como variables en vez de JSX inline -------------
   // En desktop cada columna tiene que ocupar solo lo que necesita su propio contenido (como
   // antes), no la altura del bloque que quede "enfrente" en la otra columna — eso es lo que pasa
@@ -1260,6 +1274,15 @@ export default function PaymentsTable({
             value={selectedCategory}
             onChange={(val) => setSelectedCategory(val)}
             options={allCategories.map((cat) => ({ value: cat, label: cat }))}
+            icon={<Filter className="w-3.5 h-3.5" />}
+            className="w-full sm:w-auto"
+            size="sm"
+          />
+          {/* Status selection */}
+          <CustomSelect
+            value={selectedStatus}
+            onChange={(val) => setSelectedStatus(val)}
+            options={allStatuses.map((st) => ({ value: st, label: st }))}
             icon={<Filter className="w-3.5 h-3.5" />}
             className="w-full sm:w-auto"
             size="sm"
@@ -1708,7 +1731,7 @@ export default function PaymentsTable({
             No se encontraron pagos con los filtros seleccionados.
           </div>
         ) : (
-          paginatedPayments.map((p, idx) => {
+          filteredPayments.map((p, idx) => {
             const estado = computeEstado(p);
             const today = new Date().toISOString().split("T")[0];
             const vencido = !p.pago && p.fechaVencimiento < today;
@@ -1850,9 +1873,10 @@ export default function PaymentsTable({
         )}
       </div>
 
-      {/* PAGINATION FOOTER */}
+      {/* PAGINATION FOOTER — solo desktop/tablet: en mobile ya se muestran todos los registros
+          sin paginar, así que estos controles no aplican. */}
       {totalPages > 1 && (
-        <div className="mt-4 pt-4 border-t border-slate-100 dark:border-zinc-800/80 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-zinc-400 font-medium">
+        <div className="hidden md:flex mt-4 pt-4 border-t border-slate-100 dark:border-zinc-800/80 items-center justify-between gap-2 text-xs text-slate-500 dark:text-zinc-400 font-medium">
           <span>
             Mostrando {paginatedPayments.length} de {filteredPayments.length} registros (Página {currentPage} de {totalPages})
           </span>
