@@ -444,6 +444,7 @@ export interface MedicamentoDetallado {
   estado: "Sin Determinacion de Consumo" | "Consumiendo" | "Dejo de Consumir";
   funcionTratamiento?: string;
   fechaInicio?: string;
+  indicaciones?: string;
 }
 
 export interface DisponibilidadMedicamento {

@@ -522,7 +522,17 @@ function DonutSlider({
     return () => clearInterval(id);
   }, [slides.length, paused]);
 
+  // slides ahora puede encogerse en vivo (un slide se descarta si su total pasa a 0) — si la
+  // página actual quedó fuera de rango hay que volver a una válida, en vez de romper al leer
+  // slides[page] con un índice que ya no existe.
+  useEffect(() => {
+    if (page >= slides.length) {
+      setPage(Math.max(0, slides.length - 1));
+    }
+  }, [slides.length, page]);
+
   const slide = slides[page];
+  if (!slide) return null;
 
   return (
     <div
@@ -1521,6 +1531,9 @@ export default function FinanceView({
     (cat) => (allTimeCategoryTotals[cat] || 0) > 0,
   );
   const totalSpentAllTime = Object.values(allTimeCategoryTotals).reduce((sum, v) => sum + v, 0);
+  // Total del mes actual para el slide "Distribución por Categoria" (vuelve a ser del mes, no de
+  // todo el histórico — punto pedido: "muestra la sumatoria de todo, y no la de este mes").
+  const totalSpentCurrentMonth = Object.values(categoryDetailedTotals).reduce((sum, v) => sum + v, 0);
 
   // Mismo parseo que isCurrentMonth pero contra el mes calendario anterior (con rollover de año
   // para enero) — para poder comparar el gasto de cada categoría contra el mes pasado.
@@ -3083,33 +3096,38 @@ export default function FinanceView({
                 <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
                   {/* Distribución por Categoria / de Gastos Varios fusionados en un slider, a la
                       izquierda, ocupando el espacio combinado de los dos paneles originales. Por
-                      Categoria primero: es el desglose más general (todos los pagos), Gastos
-                      Varios es el más específico/secundario. */}
-                  <div className="lg:col-span-2">
-                    <DonutSlider
-                      darkMode={darkMode}
-                      slides={[
-                        {
-                          icon: <PieChart className="w-5 h-5 text-primary" />,
-                          title: "Distribución por Categoria",
-                          data: activeAllTimeCategories
-                            .map((cat) => ({ name: cat, value: allTimeCategoryTotals[cat] || 0 }))
-                            .filter((item) => item.value > 0),
-                          total: totalSpentAllTime,
-                          formatValue: formatCurrency,
-                        },
-                        {
-                          icon: <PieChart className="w-5 h-5 text-primary" />,
-                          title: "Distribución de Gastos Varios",
-                          data: activeGastosVariosCategories
-                            .map((cat) => ({ name: cat, value: gastosVariosCategoryTotals[cat] || 0 }))
-                            .filter((item) => item.value > 0),
-                          total: totalGastosVarios,
-                          formatValue: formatCurrency,
-                        },
-                      ]}
-                    />
-                  </div>
+                      Categoria primero: es el desglose más general (del mes actual), Gastos
+                      Varios es el más específico/secundario. Cada slide se arma por separado y se
+                      descarta si no tiene datos (punto pedido: si no hay Gastos Varios este mes,
+                      ese slide no debe mostrarse) — ya no se cae a todo el histórico como
+                      alternativa a mostrarlo vacío. */}
+                  {(() => {
+                    const distribucionCategoriaSlide = {
+                      icon: <PieChart className="w-5 h-5 text-primary" />,
+                      title: "Distribución por Categoria",
+                      data: activeCategories
+                        .map((cat) => ({ name: cat, value: categoryDetailedTotals[cat] || 0 }))
+                        .filter((item) => item.value > 0),
+                      total: totalSpentCurrentMonth,
+                      formatValue: formatCurrency,
+                    };
+                    const gastosVariosSlide = {
+                      icon: <PieChart className="w-5 h-5 text-primary" />,
+                      title: "Distribución de Gastos Varios",
+                      data: activeGastosVariosCategories
+                        .map((cat) => ({ name: cat, value: gastosVariosCategoryTotals[cat] || 0 }))
+                        .filter((item) => item.value > 0),
+                      total: totalGastosVarios,
+                      formatValue: formatCurrency,
+                    };
+                    const donutSlides = [distribucionCategoriaSlide, gastosVariosSlide].filter((slide) => slide.total > 0);
+                    if (donutSlides.length === 0) return null;
+                    return (
+                      <div className="lg:col-span-2">
+                        <DonutSlider darkMode={darkMode} slides={donutSlides} />
+                      </div>
+                    );
+                  })()}
 
                   {/* Grilla 2x2: Categorías / Tendencia mensual + proyección / Progresión cripto / Progresión acciones */}
                   <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">

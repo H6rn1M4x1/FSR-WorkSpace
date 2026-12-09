@@ -85,6 +85,7 @@ import {
 import { WorkspaceService } from "../lib/workspace";
 import { SmartDateTimePicker } from "./SmartDateTimePicker";
 import { RichTextEditor } from "./RichTextEditor";
+import { InteractiveRichText } from "./InteractiveRichText";
 import { TurnoCategoryManagerModal } from "./TurnoCategoryManagerModal";
 import { QuickNotesMiniWidget } from "./QuickNotesMiniWidget";
 import { TurnoMedicamentosAPedir } from "./TurnoMedicamentosAPedir";
@@ -3453,6 +3454,29 @@ export default function AppointmentsView({
                                           );
                                         })}
                                       </div>
+                                      {tc.medicamentosAPedir
+                                        .map((medId) => medicamentosDetallados.find((m) => m.id === medId))
+                                        .filter((med): med is MedicamentoDetallado => !!med && !!med.indicaciones)
+                                        .map((med) => (
+                                          <div
+                                            key={med.id}
+                                            className="mt-2.5 pt-2.5 border-t border-slate-200/60 dark:border-zinc-800/60"
+                                          >
+                                            <span className="block text-[10px] font-bold text-slate-400 dark:text-zinc-500 uppercase tracking-widest mb-1">
+                                              Indicaciones — {med.marca}
+                                            </span>
+                                            <InteractiveRichText
+                                              className="prose dark:prose-invert prose-sm max-h-[120px] overflow-y-auto [&_*]:!text-[11px]"
+                                              html={med.indicaciones!}
+                                              onToggleCheckbox={(newHtml) => {
+                                                saveItemToFirestore(activeUserId, "medicamentos_detallados", {
+                                                  ...med,
+                                                  indicaciones: newHtml,
+                                                });
+                                              }}
+                                            />
+                                          </div>
+                                        ))}
                                     </DetailBlock>
                                   )}
                                   {(tc.pedidoDocumento || tc.estudioInformeDoc) && (
@@ -4826,6 +4850,36 @@ export default function AppointmentsView({
                       }
                     />
                   )}
+
+                  {/* Al seleccionar una medicación arriba, se adjuntan automáticamente sus
+                      Indicaciones (texto enriquecido cargado en Salud) — se lee en vivo desde
+                      medicamentosDetallados, sin duplicar el contenido en el turno. Si tiene
+                      checkboxes, tildarlos acá guarda el cambio directo en el registro del
+                      medicamento en Salud. */}
+                  {showsMedicamentosAPedir(tcCategoria) &&
+                    tcMedicamentosAPedir
+                      .map((medId) => medicamentosDetallados.find((m) => m.id === medId))
+                      .filter((med): med is MedicamentoDetallado => !!med && !!med.indicaciones)
+                      .map((med) => (
+                        <div
+                          key={med.id}
+                          className="p-3 bg-slate-50 dark:bg-black/20 border border-slate-100 dark:border-zinc-800/40 rounded-2xl"
+                        >
+                          <label className="block text-[10px] font-bold text-slate-400 dark:text-zinc-500 uppercase tracking-widest mb-1">
+                            Indicaciones — {med.marca}
+                          </label>
+                          <InteractiveRichText
+                            className="prose dark:prose-invert prose-sm max-h-[160px] overflow-y-auto [&_*]:!text-[11px]"
+                            html={med.indicaciones!}
+                            onToggleCheckbox={(newHtml) => {
+                              saveItemToFirestore(activeUserId, "medicamentos_detallados", {
+                                ...med,
+                                indicaciones: newHtml,
+                              });
+                            }}
+                          />
+                        </div>
+                      ))}
 
                   {/* File Uploads - Only visible if Doctor is selected */}
                   {isTurnoCategoria(tcCategoria) &&
