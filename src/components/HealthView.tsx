@@ -6876,7 +6876,10 @@ export default function HealthView({
                                   </div>
                                 )}
                               </td>
-                              <td className="px-4 py-4 whitespace-nowrap font-bold text-slate-900 dark:text-zinc-100 md:sticky md:left-[70px] z-20 bg-white dark:bg-zinc-950 group-hover:bg-slate-50 dark:group-hover:bg-zinc-900 transition-colors min-w-[160px] w-[160px] max-w-[160px]">
+                              <td className="px-4 py-4 whitespace-nowrap text-slate-600 dark:text-zinc-300 font-medium md:sticky md:left-[70px] z-20 bg-white dark:bg-zinc-950 group-hover:bg-slate-50 dark:group-hover:bg-zinc-900 transition-colors min-w-[160px] w-[160px] max-w-[160px]">
+                                <span className="truncate block" title={med.marca}>{med.marca}</span>
+                              </td>
+                              <td className="px-4 py-4 whitespace-nowrap font-bold text-slate-900 dark:text-zinc-100 md:sticky md:left-[230px] z-20 bg-white dark:bg-zinc-950 group-hover:bg-slate-50 dark:group-hover:bg-zinc-900 transition-colors min-w-[200px] w-[200px] max-w-[200px]">
                                 <button
                                   type="button"
                                   data-no-global-sound
@@ -6884,11 +6887,8 @@ export default function HealthView({
                                   title="Ver detalle"
                                   className="truncate block text-left hover:text-primary hover:underline cursor-pointer w-full"
                                 >
-                                  {med.marca}
+                                  {med.droga}
                                 </button>
-                              </td>
-                              <td className="px-4 py-4 whitespace-nowrap text-slate-600 dark:text-zinc-300 font-medium md:sticky md:left-[230px] z-20 bg-white dark:bg-zinc-950 group-hover:bg-slate-50 dark:group-hover:bg-zinc-900 transition-colors min-w-[200px] w-[200px] max-w-[200px]">
-                                <span className="truncate block" title={med.droga}>{med.droga}</span>
                               </td>
                               <td className="px-6 py-4 whitespace-nowrap">
                                 <span
@@ -6991,7 +6991,7 @@ export default function HealthView({
                             )}
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-2">
-                                <p className="font-bold text-sm text-slate-900 dark:text-zinc-100 truncate">{med.marca}</p>
+                                <p className="font-bold text-sm text-slate-900 dark:text-zinc-100 truncate">{med.droga}</p>
                                 <span
                                   className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider shrink-0 ${
                                     med.estado === "Consumiendo"
@@ -7004,7 +7004,7 @@ export default function HealthView({
                                   {med.estado}
                                 </span>
                               </div>
-                              <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 truncate">{med.droga}</p>
+                              <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 truncate">{med.marca}</p>
                             </div>
                           </div>
                           <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-medium text-slate-500 dark:text-zinc-400">

@@ -253,13 +253,15 @@ export class WorkspaceService {
 
     const firstResult = await attempt(accessToken);
 
-    // El access token de Google (provider_token de Supabase) dura ~1 hora y no se renueva
-    // solo de este lado, así que después de ese tiempo cualquier llamada a la API de Google
-    // empieza a fallar con 401 UNAUTHENTICATED. Un refresco silencioso (ver
-    // ensureBackgroundTokenRefresh en lib/supabase.ts) recarga la página para pedir uno nuevo
-    // sin mostrar pantalla de consentimiento, así que no podemos "esperarlo" ni reintentar
-    // dentro de esta misma llamada. Lo disparamos ahora para que la cuenta quede reconectada
-    // sola de acá a un instante, y avisamos para que reintente la subida después de eso.
+    // El access token de Google (provider_token de Supabase) dura ~1 hora y no se renueva solo
+    // de este lado. El chequeo periódico de ensureBackgroundTokenRefresh (lib/supabase.ts) ya
+    // lo renueva en segundo plano bastante antes de que llegue a vencer, así que si de verdad
+    // vencemos acá es la excepción, no la regla — y el peor momento para intentar arreglarlo:
+    // tanto triggerSilentReauth (recarga la pestaña en la web) como googleSignIn (abre un
+    // navegador/popup interactivo) son disruptivos en medio de una subida que el usuario está
+    // esperando. En vez de disparar cualquiera de los dos acá, se avisa con calma para que
+    // reconecte la cuenta a mano cuando quiera — triggerSilentReauth() siempre devuelve false
+    // desde este tipo de llamada reactiva (ver su comentario), así que no hace falta llamarlo.
     const looksExpired =
       !firstResult.success &&
       !!firstResult.error &&
@@ -272,30 +274,10 @@ export class WorkspaceService {
       return firstResult;
     }
 
-    try {
-      const { triggerSilentReauth, googleSignIn } = await import("./supabase");
-      if (triggerSilentReauth()) {
-        return {
-          success: false,
-          error: "Tu sesión de Google se está renovando sola. Esperá un instante y volvé a intentar subir el archivo.",
-        };
-      }
-      // El refresco silencioso ya se probó hace poco y no alcanzó (Google puede exigir elegir
-      // cuenta o confirmar permisos en algunos casos, aunque se pida sin mostrar pantalla). En
-      // vez de quedar en un error sin salida, pedimos el login normal: funciona siempre porque
-      // es el mismo flujo con el que ya inició sesión, aunque esta vez sí recarga la página.
-      await googleSignIn();
-      return {
-        success: false,
-        error: "Tu sesión de Google necesitaba reconectarse. La página se va a actualizar en un instante; volvé a intentar subir el archivo después.",
-      };
-    } catch (err: any) {
-      console.warn("WorkspaceService.uploadFileToDrive (reauth):", err?.message || err);
-      return {
-        success: false,
-        error: "Tu sesión de Google expiró. Volvé a conectar tu cuenta de Google e intentá de nuevo.",
-      };
-    }
+    return {
+      success: false,
+      error: "Tu sesión de Google expiró. Reconectá tu cuenta desde Configuración e intentá de nuevo.",
+    };
   }
 
   // Sync events to Google Calendar

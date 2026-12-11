@@ -313,7 +313,20 @@ const tokenAgeMs = (): number => {
 // (la pestaña va a navegar y volver). Devuelve false si no disparó nada (ya hay uno en curso,
 // o ya se intentó hace poco y no ayudó) — en ese caso el que llama debería ofrecer reconectar
 // a mano en vez de asumir que esto lo va a arreglar solo.
-export const triggerSilentReauth = (): boolean => {
+//
+// Un 401 reactivo (detectado en medio de una llamada mientras el usuario está mirando esa
+// misma pantalla) es justo el peor momento para esto: en la web, silentGoogleReauth navega la
+// pestaña ACTUAL a Google y vuelve — el usuario lo percibe como que "la página se reinició
+// sola"; en nativo, abre un navegador in-app (Browser.open) que, aunque sea breve, el usuario
+// ve aparecer y tiene que esperar a que cierre. Reportado varias veces como molesto. El chequeo
+// periódico (ensureBackgroundTokenRefresh más abajo) ya corre este mismo refresco de forma
+// seguramente invisible (nativo con la app visible pero fuera de una interacción puntual del
+// usuario, o web solo con la pestaña oculta) bastante antes de que el token llegue a vencer, así
+// que es la única llamada que puede pedir el disparo real pasando allowVisible — todo el resto
+// (un 401 reactivo) se queda solo con el cartel de "reconectá tu cuenta" en vez de intentar algo
+// que el usuario va a notar.
+export const triggerSilentReauth = (opts?: { allowVisible?: boolean }): boolean => {
+  if (!opts?.allowVisible) return false;
   try {
     const blockedAt = Number(localStorage.getItem(REAUTH_BLOCKED_KEY) || 0);
     if (blockedAt && Date.now() - blockedAt < REAUTH_BLOCKED_TTL_MS) return false; // Google pidió interacción manual hace poco
@@ -354,7 +367,7 @@ const ensureBackgroundTokenRefresh = () => {
     if (!readCachedProviderToken()) return;
     if (!Capacitor.isNativePlatform() && document.visibilityState !== "hidden") return;
     if (tokenAgeMs() > TOKEN_MAX_AGE_MS) {
-      triggerSilentReauth();
+      triggerSilentReauth({ allowVisible: true });
     }
   };
 
