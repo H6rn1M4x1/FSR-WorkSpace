@@ -2426,6 +2426,22 @@ export default function App() {
     return null;
   };
 
+  // Antes, al detectar un token vencido en medio de un sync/export/envío ya en curso, se
+  // reintentaba solo con un popup de Google (googleSignIn, signInWithPopup) sin avisar primero —
+  // en Android eso se percibía como que se abría una pestaña de Chrome de la nada y había que
+  // esperarla. Ahora en vez de reintentar a ciegas se avisa con calma y el usuario reconecta la
+  // cuenta desde Configuración cuando quiera, sin ninguna ventana/pestaña inesperada.
+  const isExpiredTokenError = (error?: string): boolean => {
+    if (!error) return false;
+    const e = error.toLowerCase();
+    return (
+      e.includes("invalid authentication") ||
+      e.includes("unauthenticated") ||
+      e.includes("expirad") ||
+      e.includes("credenciales")
+    );
+  };
+
   // Sync Notes to Google Drive as Google Doc
   const handleSyncNotesToDrive = async (title: string, content: string) => {
     let currentToken = await ensureGoogleToken();
@@ -2434,25 +2450,18 @@ export default function App() {
       return;
     }
     setSyncingNotes(true);
-    let result = await WorkspaceService.syncNotesToDrive(title, content, currentToken);
-    
-    // Auto-refresh token if expired
-    if (!result.success && result.error && (result.error.toLowerCase().includes("invalid authentication") || result.error.toLowerCase().includes("unauthenticated") || result.error.toLowerCase().includes("expirad"))) {
-      try {
-        const { googleSignIn } = await import("./lib/firebase");
-        const authRes = await googleSignIn();
-        if (authRes?.accessToken) {
-          currentToken = authRes.accessToken;
-          setToken(authRes.accessToken);
-          result = await WorkspaceService.syncNotesToDrive(title, content, currentToken);
-        }
-      } catch (_) {}
-    }
-
+    const result = await WorkspaceService.syncNotesToDrive(title, content, currentToken);
     setSyncingNotes(false);
     if (result.success) {
       alert("¡Nota sincronizada con éxito en tu Google Drive!");
       setLastSynced(new Date().toISOString());
+    } else if (isExpiredTokenError(result.error)) {
+      // En vez de reintentar solo con un popup/pestaña de Google que aparece sin aviso (molesto,
+      // sobre todo en Android), se avisa con calma. Se limpia el token guardado para que el
+      // próximo intento (este mismo botón) dispare un login normal en vez de repetir el mismo
+      // token vencido una y otra vez.
+      setToken(null);
+      alert("Tu sesión de Google expiró. Reconectá tu cuenta desde Configuración e intentá de nuevo.");
     } else {
       alert("Error al sincronizar con Drive: " + result.error);
     }
@@ -2467,26 +2476,12 @@ export default function App() {
     }
     setExportingSheets(true);
     showToast("Exportando a Google Sheets...", "info");
-    let result = await WorkspaceService.exportFinancesToSheets(title, headers, rows, currentToken);
-    
-    // Auto-refresh token if expired
-    if (!result.success && result.error && (result.error.toLowerCase().includes("invalid authentication") || result.error.toLowerCase().includes("unauthenticated") || result.error.toLowerCase().includes("expirad") || result.error.toLowerCase().includes("credenciales"))) {
-      try {
-        const { googleSignIn } = await import("./lib/firebase");
-        const authRes = await googleSignIn();
-        if (authRes?.accessToken) {
-          currentToken = authRes.accessToken;
-          setToken(authRes.accessToken);
-          result = await WorkspaceService.exportFinancesToSheets(title, headers, rows, currentToken);
-        }
-      } catch (_) {}
-    }
-
+    const result = await WorkspaceService.exportFinancesToSheets(title, headers, rows, currentToken);
     setExportingSheets(false);
     if (result.success) {
       showToast("¡Reporte exportado con éxito a Google Sheets!", "success");
       setLastSynced(new Date().toISOString());
-      
+
       const sheetUrl =
         result.spreadsheetUrl ||
         (result.spreadsheetId
@@ -2495,6 +2490,9 @@ export default function App() {
       if (sheetUrl) {
         window.open(sheetUrl, "_blank", "noopener,noreferrer");
       }
+    } else if (isExpiredTokenError(result.error)) {
+      setToken(null);
+      showToast("Tu sesión de Google expiró. Reconectá tu cuenta desde Configuración e intentá de nuevo.", "error");
     } else {
       showToast("Error al exportar a Google Sheets: " + result.error, "error");
     }
@@ -2508,24 +2506,13 @@ export default function App() {
       return;
     }
     setSendingEmail(true);
-    let result = await WorkspaceService.sendGmailReport(to, subject, body, currentToken);
-    
-    // Auto-refresh token if expired
-    if (!result.success && result.error && (result.error.toLowerCase().includes("invalid authentication") || result.error.toLowerCase().includes("unauthenticated") || result.error.toLowerCase().includes("expirad") || result.error.toLowerCase().includes("credenciales"))) {
-      try {
-        const { googleSignIn } = await import("./lib/firebase");
-        const authRes = await googleSignIn();
-        if (authRes?.accessToken) {
-          currentToken = authRes.accessToken;
-          setToken(authRes.accessToken);
-          result = await WorkspaceService.sendGmailReport(to, subject, body, currentToken);
-        }
-      } catch (_) {}
-    }
-
+    const result = await WorkspaceService.sendGmailReport(to, subject, body, currentToken);
     setSendingEmail(false);
     if (result.success) {
       alert(`¡Reporte enviado con éxito por correo electrónico a ${to}!`);
+    } else if (isExpiredTokenError(result.error)) {
+      setToken(null);
+      alert("Tu sesión de Google expiró. Reconectá tu cuenta desde Configuración e intentá de nuevo.");
     } else {
       alert("Error al enviar el reporte: " + result.error);
     }
