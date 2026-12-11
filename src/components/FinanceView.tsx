@@ -1637,14 +1637,21 @@ export default function FinanceView({
 
   const filteredPendingDetailedPayments = pendingDetailedPayments.filter(
     (p) => {
-      return (
-        !selectedCalendarDate || p.fechaVencimiento?.split("T")[0] === selectedCalendarDate
-      );
+      if (selectedCalendarDate) {
+        return p.fechaVencimiento?.split("T")[0] === selectedCalendarDate;
+      }
+      // Sin un día puntual seleccionado ("Ver Todas"), no mostrar TODO lo pendiente — con pagos
+      // recurrentes generando el próximo mes automáticamente, eso va acumulando facturas futuras.
+      // Mostrar solo lo del mes actual.
+      return isCurrentMonth(p.fechaVencimiento);
     },
   );
 
   const filteredPaidDetailedPayments = paidDetailedPayments.filter((p) => {
-    return !selectedCalendarDate || p.fechaVencimiento?.split("T")[0] === selectedCalendarDate;
+    if (selectedCalendarDate) {
+      return p.fechaVencimiento?.split("T")[0] === selectedCalendarDate;
+    }
+    return isCurrentMonth(p.fechaVencimiento);
   });
 
   const handlePayDetailedPayment = async (id: string) => {

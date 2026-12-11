@@ -853,7 +853,58 @@ export default function HealthView({
     }
   })() : null) || {};
 
-  const edad = realProfileData.age !== undefined && realProfileData.age !== "" 
+  // Tipos de tratamiento predefinidos + los que el usuario agregó a mano (Función / Tratamiento,
+  // en Historial de Medicamentos) — estos últimos viven en user_profile (Supabase), igual que el
+  // resto del perfil, así que están disponibles en cualquier dispositivo.
+  const PREDEFINED_TREATMENT_TYPES = [
+    { value: "Quimioterapia", label: "Quimioterapia" },
+    { value: "Hipo", label: "Hipo" },
+    { value: "Cardiologico", label: "Cardiológico" },
+    { value: "Psicofarmaco", label: "Psicofármaco" },
+    { value: "Corticoide", label: "Corticoide" },
+    { value: "Convulsiones", label: "Convulsiones" },
+    { value: "Protector Gastrico", label: "Protector Gástrico" },
+  ];
+  const customTreatmentTypes: string[] = realProfileData.customTreatmentTypes || [];
+  const treatmentTypeOptions = [
+    ...PREDEFINED_TREATMENT_TYPES,
+    ...customTreatmentTypes.map((t) => ({ value: t, label: t })),
+  ];
+
+  const handleAddCustomTreatmentType = (newVal: string) => {
+    const trimmed = newVal.trim();
+    if (!trimmed || !onUpdateUserProfile) return;
+    const exists =
+      PREDEFINED_TREATMENT_TYPES.some((s) => s.value.toLowerCase() === trimmed.toLowerCase()) ||
+      customTreatmentTypes.some((s) => s.toLowerCase() === trimmed.toLowerCase());
+    if (exists) return;
+    onUpdateUserProfile({
+      ...realProfileData,
+      customTreatmentTypes: [...customTreatmentTypes, trimmed],
+    });
+  };
+
+  const handleRemoveCustomTreatmentType = (valToRemove: string) => {
+    const trimmed = valToRemove.trim();
+    if (!trimmed || !onUpdateUserProfile) return;
+    onUpdateUserProfile({
+      ...realProfileData,
+      customTreatmentTypes: customTreatmentTypes.filter(
+        (s) => s.toLowerCase() !== trimmed.toLowerCase(),
+      ),
+    });
+    if (detFuncionTratamiento.toLowerCase() === trimmed.toLowerCase()) {
+      setDetFuncionTratamiento("Quimioterapia");
+    }
+    if (filterFuncionTratamiento.toLowerCase() === trimmed.toLowerCase()) {
+      setFilterFuncionTratamiento("Todos");
+    }
+    if (dispFilterFuncion.toLowerCase() === trimmed.toLowerCase()) {
+      setDispFilterFuncion("Todos");
+    }
+  };
+
+  const edad = realProfileData.age !== undefined && realProfileData.age !== ""
     ? Number(realProfileData.age) 
     : (metabolicProfile.edad || 28);
 
@@ -6700,15 +6751,10 @@ export default function HealthView({
                       darkMode={darkMode}
                       icon={<Filter className="w-3.5 h-3.5" />}
                       className="w-full sm:w-auto"
+                      onRemoveOption={handleRemoveCustomTreatmentType}
                       options={[
                         { value: "Todos", label: "Todos los Tratamientos" },
-                        { value: "Quimioterapia", label: "Quimioterapia" },
-                        { value: "Hipo", label: "Hipo" },
-                        { value: "Cardiologico", label: "Cardiológico" },
-                        { value: "Psicofarmaco", label: "Psicofármaco" },
-                        { value: "Corticoide", label: "Corticoide" },
-                        { value: "Convulsiones", label: "Convulsiones" },
-                        { value: "Protector Gastrico", label: "Protector Gástrico" },
+                        ...treatmentTypeOptions,
                       ]}
                     />
                   </div>
@@ -7009,15 +7055,10 @@ export default function HealthView({
                       darkMode={darkMode}
                       icon={<Filter className="w-3.5 h-3.5" />}
                       className="w-full sm:w-auto"
+                      onRemoveOption={handleRemoveCustomTreatmentType}
                       options={[
                         { value: "Todos", label: "Todas las Funciones" },
-                        { value: "Quimioterapia", label: "Quimioterapia" },
-                        { value: "Hipo", label: "Hipo" },
-                        { value: "Cardiologico", label: "Cardiológico" },
-                        { value: "Psicofarmaco", label: "Psicofármaco" },
-                        { value: "Corticoide", label: "Corticoide" },
-                        { value: "Convulsiones", label: "Convulsiones" },
-                        { value: "Protector Gastrico", label: "Protector Gástrico" },
+                        ...treatmentTypeOptions,
                       ]}
                     />
                   </div>
@@ -8835,6 +8876,7 @@ export default function HealthView({
                         value={dispFechaRegistro}
                         onChange={(val) => setDispFechaRegistro(val)}
                         required
+                        showTimeOption={false}
                       />
                     </div>
                     <div>
@@ -9315,18 +9357,12 @@ export default function HealthView({
                         value={detFuncionTratamiento}
                         onChange={(val) => setDetFuncionTratamiento(val as any)}
                         className="w-full sm:w-auto"
-                        options={[
-                          { value: "Quimioterapia", label: "Quimioterapia" },
-                          { value: "Hipo", label: "Hipo" },
-                          { value: "Cardiologico", label: "Cardiológico" },
-                          { value: "Psicofarmaco", label: "Psicofármaco" },
-                          { value: "Corticoide", label: "Corticoide" },
-                          { value: "Convulsiones", label: "Convulsiones" },
-                          {
-                            value: "Protector Gastrico",
-                            label: "Protector Gástrico",
-                          },
-                        ]}
+                        darkMode={darkMode}
+                        allowCustom
+                        customPlaceholder="Buscar o agregar tratamiento..."
+                        onAddCustom={handleAddCustomTreatmentType}
+                        onRemoveOption={handleRemoveCustomTreatmentType}
+                        options={treatmentTypeOptions}
                       />
                     </div>
                   </div>
