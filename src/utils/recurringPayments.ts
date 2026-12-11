@@ -197,6 +197,7 @@ export function buildNextMonthDetailedPayment(
     facturaEmitida: undefined,
     comprobantePago: undefined,
     observaciones: sourcePayment.observaciones || undefined,
+    generatedFromId: sourcePayment.id,
   };
 }
 

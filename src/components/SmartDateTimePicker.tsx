@@ -756,7 +756,7 @@ export const SmartDateTimePicker: React.FC<SmartDateTimePickerProps> = ({
                           selected
                             ? "bg-primary text-white dark:text-black font-extrabold shadow-xs"
                             : isToday
-                              ? "bg-slate-100 dark:bg-slate-800 text-primary font-bold border border-primary/50"
+                              ? "bg-primary/10 dark:bg-primary/15 text-primary font-bold border border-primary/50"
                               : cell.isCurrentMonth
                                 ? "text-zinc-800 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800"
                                 : "text-zinc-400 dark:text-zinc-600 hover:bg-slate-100/50 dark:hover:bg-zinc-900/40"

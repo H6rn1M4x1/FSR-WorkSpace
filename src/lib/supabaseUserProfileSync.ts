@@ -50,6 +50,7 @@ const TABLES: Record<string, TableConfig> = {
       whatsapp_phone_number: item.whatsappPhoneNumber ?? null,
       whatsapp_api_key: item.whatsappApiKey ?? null,
       favorite_team: item.favoriteTeam ?? null,
+      custom_treatment_types: item.customTreatmentTypes ?? [],
       created_at_client: item.createdAt ?? null,
       updated_at_client: item.updatedAt ?? null,
     }),
@@ -88,6 +89,9 @@ const TABLES: Record<string, TableConfig> = {
       put(out, "whatsappPhoneNumber", row.whatsapp_phone_number);
       put(out, "whatsappApiKey", row.whatsapp_api_key);
       put(out, "favoriteTeam", row.favorite_team);
+      if (Array.isArray(row.custom_treatment_types) && row.custom_treatment_types.length > 0) {
+        out.customTreatmentTypes = row.custom_treatment_types;
+      }
       put(out, "createdAt", row.created_at_client);
       put(out, "updatedAt", row.updated_at_client);
       return out;

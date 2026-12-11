@@ -71,6 +71,9 @@ export interface DetailedPayment {
   icono?: string;
   /** Uno de los ids de PAYMENT_ICON_COLORS — sin definir el ícono sigue el color de acento. */
   iconoColor?: string;
+  /** Id del pago recurrente del que se generó este registro automáticamente (próximo mes al
+   *  marcar como pagado). Permite deshacer esa generación si el pago origen se destilda. */
+  generatedFromId?: string;
 }
 
 export type CardBrand = "visa" | "mastercard" | "amex" | "diners" | "discover" | "cabal" | "naranja" | "otra";

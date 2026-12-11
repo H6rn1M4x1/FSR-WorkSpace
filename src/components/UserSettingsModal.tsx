@@ -376,6 +376,9 @@ export interface UserProfileData {
   whatsappPhoneNumber?: string;
   whatsappApiKey?: string;
   favoriteTeam?: string;
+  /** Tipos de tratamiento ("Función / Tratamiento" en Medicación) agregados a mano por el
+   *  usuario, además de los predefinidos — sincronizado entre dispositivos vía user_profile. */
+  customTreatmentTypes?: string[];
 }
 
 interface SettingsShellProps {

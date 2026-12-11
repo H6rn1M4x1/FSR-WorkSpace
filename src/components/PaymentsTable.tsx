@@ -951,6 +951,17 @@ export default function PaymentsTable({
             });
           }
         });
+      } else if (updated.pagoRecurrente && !updated.pago) {
+        // Si me equivoqué y destildo un pago recurrente, hay que deshacer la generación
+        // automática del próximo mes — pero solo si ese registro sigue intacto (nadie lo pagó
+        // ni lo tocó todavía), para no borrar algo con lo que el usuario ya interactuó.
+        const generatedNext = payments.find(
+          (item) => item.generatedFromId === p.id && !item.pago,
+        );
+        if (generatedNext) {
+          await deleteItemFromFirestore(userId, "detailed_payments", generatedNext.id);
+          setPayments((prev) => prev.filter((item) => item.id !== generatedNext.id));
+        }
       }
     } catch (err: any) {
       setPayments((prev) => prev.map((item) => (item.id === p.id ? p : item)));
