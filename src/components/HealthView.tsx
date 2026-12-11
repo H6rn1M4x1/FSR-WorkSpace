@@ -87,6 +87,7 @@ import {
   User,
   Boxes,
   CalendarClock,
+  Download,
 } from "lucide-react";
 import {
   Medication,
@@ -882,6 +883,7 @@ export default function HealthView({
       ...realProfileData,
       customTreatmentTypes: [...customTreatmentTypes, trimmed],
     });
+    showToast("Tratamiento agregado y guardado", "success");
   };
 
   const handleRemoveCustomTreatmentType = (valToRemove: string) => {
@@ -893,6 +895,7 @@ export default function HealthView({
         (s) => s.toLowerCase() !== trimmed.toLowerCase(),
       ),
     });
+    showToast("Tratamiento eliminado", "success");
     if (detFuncionTratamiento.toLowerCase() === trimmed.toLowerCase()) {
       setDetFuncionTratamiento("Quimioterapia");
     }
@@ -2816,6 +2819,38 @@ export default function HealthView({
         }
       },
     );
+  };
+
+  // La imagen de un medicamento se guarda como data: URL (ver compressImageIfNeeded /
+  // handleImageUpload) — convertirla a Blob local evita depender de un fetch cross-origin y
+  // permite forzar el nombre de archivo "Marca - Droga" en vez del nombre que el navegador
+  // elegiría por su cuenta al hacer "Guardar imagen como".
+  const downloadMedImage = (med: { imagen?: string; marca?: string; droga?: string }) => {
+    if (!med.imagen) return;
+    try {
+      const mimeMatch = med.imagen.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
+      const mime = mimeMatch?.[1] || "image/jpeg";
+      const ext = mime.split("/")[1]?.replace("jpeg", "jpg") || "jpg";
+      const base64 = med.imagen.slice(med.imagen.indexOf(",") + 1);
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const blob = new Blob([bytes], { type: mime });
+      const blobUrl = URL.createObjectURL(blob);
+      const safeName = [med.marca, med.droga]
+        .filter(Boolean)
+        .join(" - ")
+        .replace(/[\\/:*?"<>|]/g, "");
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `${safeName || "medicamento"}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+    } catch (_) {
+      showToast("No se pudo descargar la imagen.", "error");
+    }
   };
 
   // Disponibilidad de Medicamentos handlers
@@ -10525,8 +10560,8 @@ export default function HealthView({
           <DetailModal
             isOpen={!!detailMed}
             onClose={() => setDetailMedId(null)}
-            title={detailMed?.marca}
-            subtitle={detailMed?.droga}
+            title={detailMed?.droga}
+            subtitle={detailMed?.marca}
             status={detailMed?.estado}
             statusTone={detailMed?.estado === "Consumiendo" ? "success" : detailMed?.estado === "Dejo de Consumir" ? "danger" : "default"}
             icon={Pill}
@@ -10538,16 +10573,26 @@ export default function HealthView({
               <DetailBlockGrid>
                 {detailMed.imagen && (
                   <DetailBlock icon={ImageIcon} label="Foto" span className="!p-2">
-                    <img
-                      src={detailMed.imagen}
-                      alt={detailMed.marca}
-                      className="w-full max-h-64 object-contain rounded-xl bg-slate-100 dark:bg-zinc-950/40"
-                      referrerPolicy="no-referrer"
-                    />
+                    <div className="relative">
+                      <img
+                        src={detailMed.imagen}
+                        alt={`${detailMed.marca} - ${detailMed.droga}`}
+                        className="w-full max-h-64 object-contain rounded-xl bg-slate-100 dark:bg-zinc-950/40"
+                        referrerPolicy="no-referrer"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => downloadMedImage(detailMed)}
+                        title="Descargar imagen"
+                        className="absolute top-2 right-2 p-2 rounded-full bg-black/60 hover:bg-black/80 text-white backdrop-blur-sm transition-colors cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </DetailBlock>
                 )}
-                <DetailBlock icon={Pill} label="Droga" span>
-                  {detailMed.droga}
+                <DetailBlock icon={Pill} label="Marca" span>
+                  {detailMed.marca}
                 </DetailBlock>
                 <DetailBlock icon={Heart} label="Función / Tratamiento">
                   {detailMed.funcionTratamiento || "Quimioterapia"}
