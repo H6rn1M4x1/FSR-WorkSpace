@@ -141,6 +141,30 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
     }
   };
 
+  // execCommand('insertHTML') inserta el HTML pedido, pero NO deja el cursor de forma confiable
+  // justo después de lo que acaba de insertar — confirmado que según el navegador puede quedar
+  // ANTES del contenido en vez de después, haciendo que lo próximo que se tipee aparezca a la
+  // izquierda del checkbox (y el cursor se dibuje superpuesto con él) en vez de a la derecha. Se
+  // marca el input insertado con un atributo temporal, se lo ubica con querySelector apenas
+  // termina la inserción, y se fija el Range a mano 1 posición después de su ancla de ancho cero
+  // — sin depender de dónde el navegador haya dejado la selección.
+  const insertCheckboxFixingCaret = (html: string, marker: string) => {
+    document.execCommand("insertHTML", false, html);
+    const inserted = editorRef.current?.querySelector(`input[data-fsr-new="${marker}"]`);
+    if (inserted) {
+      inserted.removeAttribute("data-fsr-new");
+      const anchor = inserted.nextSibling;
+      if (anchor?.nodeType === Node.TEXT_NODE) {
+        const range = document.createRange();
+        range.setStart(anchor, 1);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      }
+    }
+  };
+
   const handleInsertCheckbox = () => {
     // Sin margin-right ni &nbsp; (un espacio real visible): el espaciado ya lo da el gap del
     // layout flex (ver el className del área editable). Pero el checkbox no puede quedar sin
@@ -150,8 +174,13 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
     // una línea nueva por debajo en vez de al lado del checkbox. Un espacio de ancho cero
     // (&#8203;) resuelve ambas cosas: no se ve ni ocupa lugar, pero sí le da al cursor un lugar
     // válido inmediatamente después del checkbox.
-    const html = `<div><input type="checkbox" style="cursor: pointer;" />&#8203;</div>`;
-    execCommand("insertHTML", html);
+    editorRef.current?.focus();
+    const marker = `fsr-cb-${Date.now()}`;
+    const html = `<div><input type="checkbox" data-fsr-new="${marker}" style="cursor: pointer;" />&#8203;</div>`;
+    insertCheckboxFixingCaret(html, marker);
+    if (editorRef.current) {
+      onChange(editorRef.current.innerHTML);
+    }
     setMenu(null);
   };
 
@@ -330,7 +359,7 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
       <div 
         ref={editorRef}
         contentEditable
-        className="rich-text-content w-full min-h-[120px] p-3 text-sm text-slate-900 dark:text-white outline-none cursor-text empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400 dark:empty:before:text-zinc-600 prose dark:prose-invert prose-sm max-w-none [&_ol_ol]:list-[lower-alpha] [&_ol_ol_ol]:list-[lower-roman] [&_div:has(input[type=checkbox])]:flex [&_div:has(input[type=checkbox])]:items-start [&_div:has(input[type=checkbox])]:gap-1.5 [&_div:has(input[type=checkbox])]:my-1.5 [&_div:has(input[type=checkbox])]:leading-snug [&_input[type=checkbox]]:mt-[3px]"
+        className="rich-text-content w-full min-h-[120px] p-3 text-sm text-slate-900 dark:text-white outline-none cursor-text empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400 dark:empty:before:text-zinc-600 prose dark:prose-invert prose-sm max-w-none [&_ol_ol]:list-[lower-alpha] [&_ol_ol_ol]:list-[lower-roman] [&_div:has(input[type=checkbox])]:flex [&_div:has(input[type=checkbox])]:items-start [&_div:has(input[type=checkbox])]:gap-1.5 [&_div:has(input[type=checkbox])]:my-1.5 [&_div:has(input[type=checkbox])]:leading-snug"
         onInput={handleInput}
         onBlur={handleInput}
         onPaste={handlePaste}
@@ -383,8 +412,10 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
                      // (e.g. created before this fix) — inserting as a sibling of the
                      // whole editor would place it outside the editable area entirely.
                      // Fall back to inserting right at the cursor instead.
-                     const html = `<div><input type="checkbox" style="cursor: pointer;" />&#8203;</div>`;
-                     execCommand("insertHTML", html);
+                     const marker = `fsr-cb-${Date.now()}`;
+                     const html = `<div><input type="checkbox" data-fsr-new="${marker}" style="cursor: pointer;" />&#8203;</div>`;
+                     insertCheckboxFixingCaret(html, marker);
+                     handleInput();
                    } else {
                      // Insert new checklist line as a real sibling block, so it always
                      // lands on its own line instead of appearing inline (execCommand
