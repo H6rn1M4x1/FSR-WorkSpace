@@ -70,6 +70,7 @@ import {
   ExamenItem,
   PinnedStudyFolder,
   CompletedStudyFile,
+  StudyMaterialHighlightFile,
   StudyPlanTree,
   Exam,
 } from "../types";
@@ -602,6 +603,10 @@ interface AcademicViewProps {
   setPinnedStudyFolders: React.Dispatch<React.SetStateAction<PinnedStudyFolder[]>>;
   completedStudyFiles: CompletedStudyFile[];
   setCompletedStudyFiles: React.Dispatch<React.SetStateAction<CompletedStudyFile[]>>;
+  studyMaterialHighlights: StudyMaterialHighlightFile[];
+  setStudyMaterialHighlights: React.Dispatch<React.SetStateAction<StudyMaterialHighlightFile[]>>;
+  summaryStyle?: { fontFamily: string; fontSize: number; color: string };
+  onSummaryStyleChange: (style: { fontFamily: string; fontSize: number; color: string }) => void;
   studyPlanTree: StudyPlanTree[];
   setStudyPlanTree: React.Dispatch<React.SetStateAction<StudyPlanTree[]>>;
   exams: Exam[];
@@ -644,6 +649,10 @@ export default function AcademicView({
   setPinnedStudyFolders,
   completedStudyFiles,
   setCompletedStudyFiles,
+  studyMaterialHighlights,
+  setStudyMaterialHighlights,
+  summaryStyle,
+  onSummaryStyleChange,
   studyPlanTree,
   setStudyPlanTree,
   exams,
@@ -4579,6 +4588,10 @@ export default function AcademicView({
               setPinnedFolders={setPinnedStudyFolders}
               completedFiles={completedStudyFiles}
               setCompletedFiles={setCompletedStudyFiles}
+              highlightFiles={studyMaterialHighlights}
+              setHighlightFiles={setStudyMaterialHighlights}
+              summaryStyle={summaryStyle}
+              onSummaryStyleChange={onSummaryStyleChange}
               jumpToFolder={jumpToFolder}
               onJumpHandled={() => setJumpToFolder(null)}
             />
