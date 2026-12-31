@@ -1795,13 +1795,6 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
       creatingSummaryDocRef.current = null;
     }
   };
-  useEffect(() => {
-    if (materiaKey && !currentSummaryDoc?.googleDocFileId) {
-      ensureSummaryGoogleDoc();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [materiaKey]);
-
   const handleAnnotationAdded = (ann: StudyPlanTreeAnnotation) => {
     if (!activeHighlightFileId || !selectedFile || !materiaContext) return;
     setHighlightFiles((prev) => {
@@ -1833,7 +1826,6 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
         docId,
         {
           text: ann.text || "",
-          color: ann.color,
           sourceFileId: activeHighlightFileId,
           page: ann.startSec != null ? undefined : ann.page,
         },
@@ -1896,13 +1888,20 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
     setSplitViewDismissed(false);
   }, [selectedFile?.id]);
 
+  // Ocultar/mostrar el panel del Resumen (mitad derecha) sin perder el resaltado en la izquierda —
+  // distinto de "Ver sin resaltar", que abandona todo el modo de resaltado para este archivo.
+  const [summaryPanelHidden, setSummaryPanelHidden] = useState(false);
+  useEffect(() => {
+    setSummaryPanelHidden(false);
+  }, [materiaKey]);
+
   const [isSavingSummaryPdf, setIsSavingSummaryPdf] = useState(false);
   const handleSaveSummaryAsPdf = async () => {
     const docId = currentSummaryDoc?.googleDocFileId;
     if (!accessToken || !materiaContext || !docId || !summaryTargetFolderId) return;
     setIsSavingSummaryPdf(true);
     try {
-      const fileName = `Resumen - ${materiaContext.materiaName}.pdf`;
+      const fileName = `${materiaContext.materiaName} - Resumen.pdf`;
       await exportDocAsPdfToFolder(docId, fileName, summaryTargetFolderId, accessToken);
       setSuccessMsg(`Resumen guardado como "${fileName}" en Drive.`);
     } catch (err: any) {
@@ -3872,13 +3871,14 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                   <div className="shrink-0 flex items-center gap-1.5 px-3.5 py-2 text-[10px] font-bold bg-primary/10 text-primary">
                     <Sparkles className="w-3 h-3 shrink-0" />
                     <span className="truncate">Resaltado automático — {materiaContext.materiaName}</span>
-                    <button
-                      type="button"
-                      onClick={() => setSplitViewDismissed(true)}
-                      className="ml-auto underline cursor-pointer shrink-0"
-                    >
-                      Ver sin resaltar
-                    </button>
+                    <div className="ml-auto flex items-center gap-3 shrink-0">
+                      <button type="button" onClick={() => setSummaryPanelHidden((v) => !v)} className="underline cursor-pointer">
+                        {summaryPanelHidden ? "Mostrar Resumen" : "Ocultar Resumen"}
+                      </button>
+                      <button type="button" onClick={() => setSplitViewDismissed(true)} className="underline cursor-pointer">
+                        Ver sin resaltar
+                      </button>
+                    </div>
                   </div>
                   <div className="flex-1 min-h-0">
                     {isOfficeMimeTypeConvertibleToPdf(selectedFile.mimeType) && !activeHighlightFileId ? (
@@ -3939,17 +3939,19 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                     ) : null}
                   </div>
                 </div>
-                <div className="flex-1 md:flex-initial md:w-[320px] md:shrink-0 min-h-0">
-                  <MateriaSummaryPanel
-                    darkMode={darkMode}
-                    materiaName={materiaContext.materiaName}
-                    googleDocFileId={currentSummaryDoc?.googleDocFileId || null}
-                    isCreatingDoc={isCreatingSummaryDoc}
-                    entryCount={summaryEntryCount}
-                    onSaveAsPdf={handleSaveSummaryAsPdf}
-                    isSavingPdf={isSavingSummaryPdf}
-                  />
-                </div>
+                {!summaryPanelHidden && (
+                  <div className="flex-1 md:flex-initial md:w-1/2 md:shrink-0 min-h-0">
+                    <MateriaSummaryPanel
+                      darkMode={darkMode}
+                      materiaName={materiaContext.materiaName}
+                      googleDocFileId={currentSummaryDoc?.googleDocFileId || null}
+                      isCreatingDoc={isCreatingSummaryDoc}
+                      entryCount={summaryEntryCount}
+                      onSaveAsPdf={handleSaveSummaryAsPdf}
+                      isSavingPdf={isSavingSummaryPdf}
+                    />
+                  </div>
+                )}
               </div>
             ) : (
               <iframe
