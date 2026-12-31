@@ -379,9 +379,6 @@ export interface UserProfileData {
   /** Tipos de tratamiento ("Función / Tratamiento" en Medicación) agregados a mano por el
    *  usuario, además de los predefinidos — sincronizado entre dispositivos vía user_profile. */
   customTreatmentTypes?: string[];
-  /** Tipografía/tamaño/color elegidos por el usuario para el panel "Resumen" de resaltado de
-   *  material de estudio (ver MateriaSummaryPanel.tsx) — sincronizado vía user_profile. */
-  studyHighlightSummaryStyle?: { fontFamily: string; fontSize: number; color: string };
 }
 
 interface SettingsShellProps {

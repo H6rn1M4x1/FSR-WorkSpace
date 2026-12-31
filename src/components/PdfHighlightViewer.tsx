@@ -56,31 +56,6 @@ const TOOLS: { type: StudyPlanTreeAnnotationType; label: string; icon: typeof Hi
   { type: "strikethrough", label: "Tachar", icon: Strikethrough },
 ];
 
-// Mismos paths que los íconos de lucide-react de arriba (Highlighter/Underline/Strikethrough),
-// copiados acá para poder incrustarlos en un cursor SVG propio — el cursor nativo del sistema no
-// puede referenciar un componente de React, necesita un data URI con el SVG ya armado.
-const TOOL_CURSOR_PATHS: Record<StudyPlanTreeAnnotationType, string> = {
-  highlight: '<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
-  underline: '<path d="M6 4v6a6 6 0 0 0 12 0V4"/><line x1="4" x2="20" y1="20" y2="20"/>',
-  strikethrough: '<path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><line x1="4" x2="20" y1="12" y2="12"/>',
-};
-
-// Cursor del mouse con el ícono de la herramienta activa (y su color elegido), para que quede
-// claro qué se está por hacer sin tener que mirar la barra de herramientas. Sin ninguna forma de
-// fondo (ni círculo ni cuadrado) — fondo 100% transparente, el ícono se dibuja dos veces, una
-// como halo blanco grueso y semitransparente por detrás y otra con su color real encima, así
-// queda legible sobre cualquier color de página (clara u oscura) sin necesitar un relleno sólido.
-function toolCursor(type: StudyPlanTreeAnnotationType, color: string): string {
-  const path = TOOL_CURSOR_PATHS[type];
-  const svg =
-    `<svg xmlns='http://www.w3.org/2000/svg' width='30' height='30' viewBox='0 0 30 30'>` +
-    `<g transform='translate(3,3)' fill='none' stroke-linecap='round' stroke-linejoin='round'>` +
-    `<g stroke='white' stroke-opacity='0.9' stroke-width='4.5'>${path}</g>` +
-    `<g stroke='${color}' stroke-width='2.1'>${path}</g>` +
-    `</g></svg>`;
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 15 15, text`;
-}
-
 function rectToStyle(r: NormRect, containerWidth: number, containerHeight: number): React.CSSProperties {
   return {
     left: r.x * containerWidth,
@@ -282,9 +257,8 @@ const TEXT_LAYER_STYLE = `
   --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
   --min-font-size-inv: calc(1 / var(--min-font-size));
 }
-/* Sin cursor propio: así el cursor dinámico (ícono de la herramienta activa) que se pone inline
-   en el contenedor .fsr-pdf-text-layer se hereda también sobre los spans, en vez de que cada span
-   lo tape con su propio "cursor: text" fijo. */
+/* Sin cursor propio: heredan el "cursor: text" del contenedor .fsr-pdf-text-layer en vez de
+   taparlo cada uno con el suyo — así el I-beam queda preciso letra por letra. */
 .fsr-pdf-text-layer span, .fsr-pdf-text-layer br { color: transparent; position: absolute; white-space: pre; transform-origin: 0% 0%; }
 .fsr-pdf-text-layer > span {
   --font-height: 0;
@@ -720,14 +694,6 @@ export function PdfHighlightViewer({
     return located;
   }, [mode, pendingAnnotations, annotations, currentPage, locatedAnnotation]);
 
-  // Solo tiene sentido mostrar "qué se va a marcar" mientras se puede marcar algo con un clic de
-  // texto — en modo dibujo ya hay un cursor de cruz propio (más claro para esa acción puntual), y
-  // en modo "view" no hay ninguna herramienta activa.
-  const textLayerCursor = useMemo(() => {
-    if ((mode !== "select" && mode !== "live") || drawMode) return undefined;
-    return toolCursor(activeTool.type, activeTool.color);
-  }, [mode, drawMode, activeTool.type, activeTool.color]);
-
   // Salto directo a una marca YA conocida (mismo mecanismo de "centrar en pantalla" que
   // `locatedAnnotation`, pero sin tener que volver a buscarla por texto): cambia de página si hace
   // falta, y el useEffect de más abajo (que mira `data-mark-id` recién pintado) hace el scroll.
@@ -950,7 +916,6 @@ export function PdfHighlightViewer({
             <div
               ref={textLayerRef}
               className="fsr-pdf-text-layer"
-              style={textLayerCursor ? { cursor: textLayerCursor } : undefined}
               onMouseUp={handleTextSelectionEnd}
             />
             {canAnnotate && drawMode && (

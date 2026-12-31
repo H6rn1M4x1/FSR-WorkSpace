@@ -32,7 +32,8 @@ import {
   HorarioItem,
   PinnedStudyFolder,
   CompletedStudyFile,
-  StudyMaterialHighlightFile
+  StudyMaterialHighlightFile,
+  StudyMaterialSummaryDoc
 } from "../types";
 
 // Empty arrays for initial collection state (no mock data)
@@ -418,6 +419,9 @@ export class StorageService {
 
   static getStudyMaterialHighlights() { return getStoredData("study_material_highlights", [] as StudyMaterialHighlightFile[]); }
   static setStudyMaterialHighlights(data: StudyMaterialHighlightFile[]) { setStoredData("study_material_highlights", data); }
+
+  static getStudyMaterialSummaryDocs() { return getStoredData("study_material_summary_docs", [] as StudyMaterialSummaryDoc[]); }
+  static setStudyMaterialSummaryDocs(data: StudyMaterialSummaryDoc[]) { setStoredData("study_material_summary_docs", data); }
 
   // Clear or reset all in-memory database items
   static resetAll() {

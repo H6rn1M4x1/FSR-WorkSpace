@@ -719,6 +719,12 @@ export interface StudyPlanTreeAnnotation {
   // sin definir en un recuadro dibujado a mano (no hay texto del que medir una línea base).
   rects: { x: number; y: number; width: number; height: number; baseline?: number; ascent?: number }[];
   text?: string; // snippet de texto, si se marcó seleccionando texto y no un recuadro libre
+  // Solo para una marca hecha sobre la transcripción de un video/audio (ver MediaTranscriptViewer):
+  // tramo de tiempo (segundos desde el inicio) que cubre el fragmento resaltado, para poder volver
+  // a ubicarlo haciendo un seek del reproductor. `page`/`rects` quedan en 0/[] en este caso (no hay
+  // posición visual de la que partir).
+  startSec?: number;
+  endSec?: number;
 }
 
 export interface StudyPlanTreeAttachment {
@@ -759,6 +765,26 @@ export interface StudyMaterialHighlightFile {
   // PDF subida a la misma carpeta — permite reusar esa conversión sin rehacerla la próxima vez.
   sourceFileId?: string;
   annotations: StudyPlanTreeAnnotation[];
+  updatedAt: string;
+  // Solo para video/audio: transcripción generada una única vez (ver MediaTranscriptViewer) y
+  // cacheada acá para no volver a mandarla a transcribir cada vez que se reabre el archivo.
+  transcript?: {
+    text: string;
+    segments: { startSec: number; endSec: number; text: string }[];
+  };
+}
+
+// Documento editable del "Resumen" de una materia (ver DriveFolderVisualizer.tsx, split view a la
+// derecha del visor con resaltado) — uno por materia (agrupado igual que StudyMaterialHighlightFile:
+// por pinnedFolderId si la carpeta está fijada, si no por materiaName). A diferencia de antes (una
+// tarjeta de solo lectura por cada marca), esto es un único documento de texto enriquecido real:
+// cada marca nueva se auto-inserta como un bloque más dentro de `content`, y el usuario puede
+// además escribir y formatear libremente alrededor con su propio editor (ver RichTextEditor).
+export interface StudyMaterialSummaryDoc {
+  id: string; // = pinnedFolderId si existe, si no materiaName
+  pinnedFolderId?: string;
+  materiaName: string;
+  content: string; // HTML (mismo formato que usa RichTextEditor)
   updatedAt: string;
 }
 

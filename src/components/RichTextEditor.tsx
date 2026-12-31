@@ -39,9 +39,16 @@ interface RichTextEditorProps {
    * para acciones del formulario que lo envuelve (p. ej. "Grabar Audio") que deben vivir al
    * mismo nivel que los íconos del editor en vez de arriba, junto a la etiqueta del campo. */
   extraToolbarActions?: React.ReactNode;
+  /**
+   * Sin el marco de "campo de formulario" (borde, fondo propio, esquinas redondeadas) ni la
+   * franja de fondo detrás de la barra de herramientas — para embeber el editor como una
+   * página de documento continua (p. ej. el Resumen por materia) en vez de como un campo de
+   * nota/formulario. El contenido queda mezclado con el fondo de lo que lo envuelve.
+   */
+  flush?: boolean;
 }
 
-export function RichTextEditor({ value, onChange, placeholder, onShareClick, shareMenuContent, attachments, onAttachmentsChange, onPreview, darkToolbar = false, activeMenu: controlledMenu, onActiveMenuChange, extraToolbarActions }: RichTextEditorProps) {
+export function RichTextEditor({ value, onChange, placeholder, onShareClick, shareMenuContent, attachments, onAttachmentsChange, onPreview, darkToolbar = false, activeMenu: controlledMenu, onActiveMenuChange, extraToolbarActions, flush = false }: RichTextEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isControlled = onActiveMenuChange !== undefined;
@@ -190,12 +197,18 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
     "#ffffff", "#000000", "#64748b"
   ];
 
-  // Two toolbar looks: the default one matches the surrounding form (light/dark theme),
-  // while `darkToolbar` renders a dark translucent pill that reads well on any note color.
-  const outerWrapClass = darkToolbar
+  // Three toolbar looks: the default one matches the surrounding form (light/dark theme),
+  // `darkToolbar` renders a dark translucent pill that reads well on any note color, and
+  // `flush` drops the "form field" frame entirely so the editor reads as a continuous page
+  // (toolbar sits flush on top, content has no border/background of its own).
+  const outerWrapClass = flush
+    ? "bg-transparent"
+    : darkToolbar
     ? "bg-transparent"
     : "border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/50 focus-within:border-primary";
-  const toolbarWrapClass = darkToolbar
+  const toolbarWrapClass = flush
+    ? "border-b border-slate-150 dark:border-zinc-800"
+    : darkToolbar
     ? "bg-black/55 backdrop-blur-md rounded-2xl border border-white/10 mb-2"
     : "bg-slate-100/50 dark:bg-zinc-900/50 border-b border-slate-200 dark:border-zinc-800";
   const rowBorderClass = darkToolbar ? "border-white/10" : "border-slate-200 dark:border-zinc-800";
@@ -206,7 +219,7 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
   const iconBtnActiveClass = darkToolbar ? "bg-white/20 text-white" : "bg-primary/20 text-primary";
 
   return (
-    <div className={`flex flex-col w-full rounded-xl overflow-visible transition-all ${outerWrapClass}`}>
+    <div className={`flex flex-col w-full ${flush ? "" : "rounded-xl"} overflow-visible transition-all ${outerWrapClass}`}>
       {/* Toolbars Container */}
       <div className={`flex flex-col ${toolbarWrapClass}`}>
 
@@ -359,7 +372,7 @@ export function RichTextEditor({ value, onChange, placeholder, onShareClick, sha
       <div 
         ref={editorRef}
         contentEditable
-        className="rich-text-content w-full min-h-[120px] p-3 text-sm text-slate-900 dark:text-white outline-none cursor-text empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400 dark:empty:before:text-zinc-600 prose dark:prose-invert prose-sm max-w-none [&_ol_ol]:list-[lower-alpha] [&_ol_ol_ol]:list-[lower-roman] [&_div:has(input[type=checkbox])]:flex [&_div:has(input[type=checkbox])]:items-start [&_div:has(input[type=checkbox])]:gap-1.5 [&_div:has(input[type=checkbox])]:my-1.5 [&_div:has(input[type=checkbox])]:leading-snug"
+        className={`rich-text-content w-full min-h-[120px] ${flush ? "p-4" : "p-3"} text-sm text-slate-900 dark:text-white outline-none cursor-text empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400 dark:empty:before:text-zinc-600 prose dark:prose-invert prose-sm max-w-none [&_ol_ol]:list-[lower-alpha] [&_ol_ol_ol]:list-[lower-roman] [&_div:has(input[type=checkbox])]:flex [&_div:has(input[type=checkbox])]:items-start [&_div:has(input[type=checkbox])]:gap-1.5 [&_div:has(input[type=checkbox])]:my-1.5 [&_div:has(input[type=checkbox])]:leading-snug`}
         onInput={handleInput}
         onBlur={handleInput}
         onPaste={handlePaste}

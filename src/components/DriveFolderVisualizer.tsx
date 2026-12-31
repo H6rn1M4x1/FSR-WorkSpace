@@ -72,9 +72,10 @@ import {
   refetchCategory,
 } from "../lib/firestoreSyncService";
 import { normalizeMateriaName } from "./StudyMaterialBlock";
-import { PinnedStudyFolder, CompletedStudyFile, StudyMaterialHighlightFile, StudyPlanTreeAnnotation } from "../types";
+import { PinnedStudyFolder, CompletedStudyFile, StudyMaterialHighlightFile, StudyMaterialSummaryDoc, StudyPlanTreeAnnotation } from "../types";
 import { ImageHighlightViewer } from "./ImageHighlightViewer";
-import { MateriaSummaryPanel, DEFAULT_SUMMARY_STYLE, type SummaryStyle, type SummaryEntry } from "./MateriaSummaryPanel";
+import { MateriaSummaryPanel, appendSummaryEntryHtml, removeSummaryEntryHtml } from "./MateriaSummaryPanel";
+import { MediaTranscriptViewer, MediaTranscript } from "./MediaTranscriptViewer";
 import { convertOfficeFileToPdf, isOfficeMimeTypeConvertibleToPdf } from "../lib/driveOfficeConvert";
 
 interface GoogleDriveFile {
@@ -200,9 +201,16 @@ async function uploadPdfToDrive(blob: Blob, accessToken: string, folderId: strin
   if (!response.ok) throw new Error("No se pudo guardar el diagrama en Drive.");
 }
 
-function hexToRgb(hex: string): [number, number, number] {
-  const c = hex.startsWith("#") ? hex.slice(1) : hex;
-  return [parseInt(c.slice(0, 2), 16) || 0, parseInt(c.slice(2, 4), 16) || 0, parseInt(c.slice(4, 6), 16) || 0];
+// Etiqueta "MM:SS" (u "H:MM:SS" pasada la hora) para una marca hecha sobre la transcripción de un
+// video/audio — ver MediaTranscriptViewer — análoga a "pág. N" para un PDF.
+function formatSecondsLabel(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(totalSeconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
+  const ss = String(sec).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
 // Busca, por nombre exacto dentro de una carpeta puntual, un archivo ya existente — así guardar el
@@ -423,8 +431,9 @@ interface DriveFolderVisualizerProps {
   // el bloque "Split view de resaltado" más abajo.
   highlightFiles: StudyMaterialHighlightFile[];
   setHighlightFiles: React.Dispatch<React.SetStateAction<StudyMaterialHighlightFile[]>>;
-  summaryStyle?: SummaryStyle;
-  onSummaryStyleChange: (style: SummaryStyle) => void;
+  // Documento editable del "Resumen" de cada materia — uno por materia, ver MateriaSummaryPanel.
+  summaryDocs: StudyMaterialSummaryDoc[];
+  setSummaryDocs: React.Dispatch<React.SetStateAction<StudyMaterialSummaryDoc[]>>;
   // Pedido de "Material de Estudio" (o del Árbol de Materias) para abrir directamente una carpeta
   // ya fijada: al cambiar, navega ahí (reconstruyendo breadcrumbs desde la raíz) y confirma el
   // pedido con onJumpHandled. `fileId`, si viene, además deja seleccionado ese archivo puntual en
@@ -447,8 +456,8 @@ export default function DriveFolderVisualizer({
   setCompletedFiles,
   highlightFiles,
   setHighlightFiles,
-  summaryStyle,
-  onSummaryStyleChange,
+  summaryDocs,
+  setSummaryDocs,
   jumpToFolder,
   onJumpHandled,
 }: DriveFolderVisualizerProps) {
@@ -1663,7 +1672,11 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
   }, [currentFolderId, currentFolderName, pinnedFolders, allMateriaNames]);
 
   const splitViewMimeSupported = (mimeType: string) =>
-    mimeType === "application/pdf" || mimeType.startsWith("image/") || isOfficeMimeTypeConvertibleToPdf(mimeType);
+    mimeType === "application/pdf" ||
+    mimeType.startsWith("image/") ||
+    mimeType.startsWith("video/") ||
+    mimeType.startsWith("audio/") ||
+    isOfficeMimeTypeConvertibleToPdf(mimeType);
 
   // Word/PowerPoint no se pueden anotar directo: primero se convierten a un PDF real dentro de la
   // misma carpeta (ver driveOfficeConvert.ts) y ESE PDF es el que entra al visor de resaltado. Si ya
@@ -1695,19 +1708,18 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
         );
         if (cancelled) return;
         setConvertedPdfFileId(pdfFileId);
-        setHighlightFiles((prev) => [
-          ...prev,
-          {
-            id: pdfFileId,
-            fileId: pdfFileId,
-            fileName: selectedFile.name,
-            pinnedFolderId: materiaContext.pinnedFolderId,
-            materiaName: materiaContext.materiaName,
-            sourceFileId: selectedFile.id,
-            annotations: [],
-            updatedAt: new Date().toISOString(),
-          },
-        ]);
+        const newRow: StudyMaterialHighlightFile = {
+          id: pdfFileId,
+          fileId: pdfFileId,
+          fileName: selectedFile.name,
+          pinnedFolderId: materiaContext.pinnedFolderId,
+          materiaName: materiaContext.materiaName,
+          sourceFileId: selectedFile.id,
+          annotations: [],
+          updatedAt: new Date().toISOString(),
+        };
+        saveItemToFirestore(userId, "study_material_highlights", newRow).catch(() => {});
+        setHighlightFiles((prev) => [...prev, newRow]);
         fetchFolderContents(currentFolderId, searchQuery);
       } catch (err: any) {
         if (!cancelled) setConvertError(err?.message || "No se pudo convertir el archivo a PDF.");
@@ -1722,10 +1734,17 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
   }, [selectedFile?.id, materiaContext, accessToken, viewerMode, currentFolderId]);
 
   // Id "efectivo" dentro de `highlightFiles` para el archivo abierto ahora: el propio archivo para
-  // PDF/imagen, o el PDF ya convertido para Word/PowerPoint (null mientras se está convirtiendo).
+  // PDF/imagen/video/audio, o el PDF ya convertido para Word/PowerPoint (null mientras se está
+  // convirtiendo).
   const activeHighlightFileId = useMemo(() => {
     if (!selectedFile) return null;
-    if (selectedFile.mimeType === "application/pdf" || selectedFile.mimeType.startsWith("image/")) return selectedFile.id;
+    if (
+      selectedFile.mimeType === "application/pdf" ||
+      selectedFile.mimeType.startsWith("image/") ||
+      selectedFile.mimeType.startsWith("video/") ||
+      selectedFile.mimeType.startsWith("audio/")
+    )
+      return selectedFile.id;
     if (isOfficeMimeTypeConvertibleToPdf(selectedFile.mimeType)) return convertedPdfFileId;
     return null;
   }, [selectedFile, convertedPdfFileId]);
@@ -1735,53 +1754,151 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
     [highlightFiles, activeHighlightFileId],
   );
 
-  // Todas las marcas de TODOS los archivos ya resaltados que pertenecen a esta misma materia (no
-  // solo el archivo abierto ahora) — así el Resumen se arma de punta a punta de la materia, como
-  // pidió el usuario, y no se resetea cada vez que se abre un apunte distinto de la misma carpeta.
-  const materiaSummaryEntries: SummaryEntry[] = useMemo(() => {
-    if (!materiaContext) return [];
+  // Cuántas marcas tiene la materia abierta ahora en total (todos sus archivos ya resaltados) —
+  // solo para el contador del encabezado del panel; el contenido real vive en `summaryDocs`.
+  const summaryEntryCount = useMemo(() => {
+    if (!materiaContext) return 0;
     return highlightFiles
       .filter((f) =>
         materiaContext.pinnedFolderId
           ? f.pinnedFolderId === materiaContext.pinnedFolderId
           : f.materiaName === materiaContext.materiaName && !f.pinnedFolderId,
       )
-      .flatMap((f) => f.annotations.map((a) => ({ annotation: a, fileId: f.id, fileName: f.fileName })));
+      .reduce((sum, f) => sum + f.annotations.length, 0);
   }, [highlightFiles, materiaContext]);
+
+  const materiaKey = materiaContext ? materiaContext.pinnedFolderId || materiaContext.materiaName : null;
+  const currentSummaryDoc = useMemo(
+    () => (materiaKey ? summaryDocs.find((d) => d.id === materiaKey) || null : null),
+    [summaryDocs, materiaKey],
+  );
+
+  // Borrador local del documento de "Resumen" de la materia abierta ahora — separado de
+  // `summaryDocs` (la fuente ya persistida) para poder tipear sin mandar un guardado a Supabase en
+  // cada tecla (ver el autoguardado con debounce más abajo). Se resincroniza desde el documento
+  // persistido cada vez que cambia la materia abierta.
+  const [summaryDraftContent, setSummaryDraftContent] = useState("");
+  useEffect(() => {
+    setSummaryDraftContent(currentSummaryDoc?.content || "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [materiaKey]);
+
+  const persistSummaryContent = (nextContent: string) => {
+    if (!materiaKey || !materiaContext) return;
+    const updated: StudyMaterialSummaryDoc = {
+      id: materiaKey,
+      pinnedFolderId: materiaContext.pinnedFolderId,
+      materiaName: materiaContext.materiaName,
+      content: nextContent,
+      updatedAt: new Date().toISOString(),
+    };
+    saveItemToFirestore(userId, "study_material_summary_docs", updated).catch(() => {});
+    setSummaryDocs((prev) => {
+      const idx = prev.findIndex((d) => d.id === materiaKey);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = updated;
+        return next;
+      }
+      return [...prev, updated];
+    });
+  };
+
+  // Autoguardado de lo que el usuario escribe a mano: espera a que deje de tipear 900ms antes de
+  // mandar el guardado (si no, sería un guardado por tecla). Los cambios por resaltado (abajo) son
+  // acciones puntuales, no tipeo continuo, así que esos se guardan al toque sin pasar por acá.
+  useEffect(() => {
+    if (!materiaKey) return;
+    if (summaryDraftContent === (currentSummaryDoc?.content || "")) return;
+    const timer = setTimeout(() => persistSummaryContent(summaryDraftContent), 900);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [summaryDraftContent, materiaKey]);
+
+  const handleSummaryContentChange = (html: string) => {
+    setSummaryDraftContent(html);
+  };
 
   const handleAnnotationAdded = (ann: StudyPlanTreeAnnotation) => {
     if (!activeHighlightFileId || !selectedFile || !materiaContext) return;
     setHighlightFiles((prev) => {
       const idx = prev.findIndex((f) => f.id === activeHighlightFileId);
+      const updatedRow: StudyMaterialHighlightFile =
+        idx >= 0
+          ? { ...prev[idx], annotations: [...prev[idx].annotations, ann], updatedAt: new Date().toISOString() }
+          : {
+              id: activeHighlightFileId,
+              fileId: activeHighlightFileId,
+              fileName: selectedFile.name,
+              pinnedFolderId: materiaContext.pinnedFolderId,
+              materiaName: materiaContext.materiaName,
+              annotations: [ann],
+              updatedAt: new Date().toISOString(),
+            };
+      saveItemToFirestore(userId, "study_material_highlights", updatedRow).catch(() => {});
       if (idx >= 0) {
         const next = [...prev];
-        next[idx] = { ...next[idx], annotations: [...next[idx].annotations, ann], updatedAt: new Date().toISOString() };
+        next[idx] = updatedRow;
         return next;
       }
-      return [
-        ...prev,
-        {
-          id: activeHighlightFileId,
-          fileId: activeHighlightFileId,
-          fileName: selectedFile.name,
-          pinnedFolderId: materiaContext.pinnedFolderId,
-          materiaName: materiaContext.materiaName,
-          annotations: [ann],
-          updatedAt: new Date().toISOString(),
-        },
-      ];
+      return [...prev, updatedRow];
     });
+    const locationLabel = ann.startSec != null ? formatSecondsLabel(ann.startSec) : `pág. ${ann.page}`;
+    const nextContent = appendSummaryEntryHtml(summaryDraftContent, {
+      annotationId: ann.id,
+      fileId: activeHighlightFileId,
+      fileName: selectedFile.name,
+      locationLabel,
+      color: ann.color,
+      text: ann.text || "",
+    });
+    setSummaryDraftContent(nextContent);
+    persistSummaryContent(nextContent);
   };
 
   const handleAnnotationRemoved = (id: string) => {
     if (!activeHighlightFileId) return;
     setHighlightFiles((prev) =>
-      prev.map((f) =>
-        f.id === activeHighlightFileId
-          ? { ...f, annotations: f.annotations.filter((a) => a.id !== id), updatedAt: new Date().toISOString() }
-          : f,
-      ),
+      prev.map((f) => {
+        if (f.id !== activeHighlightFileId) return f;
+        const updated = { ...f, annotations: f.annotations.filter((a) => a.id !== id), updatedAt: new Date().toISOString() };
+        saveItemToFirestore(userId, "study_material_highlights", updated).catch(() => {});
+        return updated;
+      }),
     );
+    const nextContent = removeSummaryEntryHtml(summaryDraftContent, id);
+    setSummaryDraftContent(nextContent);
+    persistSummaryContent(nextContent);
+  };
+
+  // La transcripción de un video/audio se genera una sola vez (la arma MediaTranscriptViewer) y
+  // de ahí en más se guarda en la misma fila de `highlightFiles` que sus marcas, para no volver a
+  // gastar cuota de Gemini cada vez que se reabre el mismo archivo.
+  const handleTranscriptReady = (transcript: MediaTranscript) => {
+    if (!activeHighlightFileId || !selectedFile || !materiaContext) return;
+    setHighlightFiles((prev) => {
+      const idx = prev.findIndex((f) => f.id === activeHighlightFileId);
+      const updatedRow: StudyMaterialHighlightFile =
+        idx >= 0
+          ? { ...prev[idx], transcript, updatedAt: new Date().toISOString() }
+          : {
+              id: activeHighlightFileId,
+              fileId: activeHighlightFileId,
+              fileName: selectedFile.name,
+              pinnedFolderId: materiaContext.pinnedFolderId,
+              materiaName: materiaContext.materiaName,
+              annotations: [],
+              transcript,
+              updatedAt: new Date().toISOString(),
+            };
+      saveItemToFirestore(userId, "study_material_highlights", updatedRow).catch(() => {});
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = updatedRow;
+        return next;
+      }
+      return [...prev, updatedRow];
+    });
   };
 
   // Permite volver al iframe simple de Drive para ESTE archivo puntual ("Ver sin resaltar") — se
@@ -1792,27 +1909,21 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
   }, [selectedFile?.id]);
 
   const [focusAnnotationId, setFocusAnnotationId] = useState<string | null>(null);
-  const handleSummaryEntryClick = (entry: SummaryEntry) => {
-    if (entry.fileId !== activeHighlightFileId) {
-      const match = files.find((f) => f.id === entry.fileId);
+  const handleSummaryEntryClick = (fileId: string, annotationId: string) => {
+    if (fileId !== activeHighlightFileId) {
+      const match = files.find((f) => f.id === fileId);
       if (!match) return;
       setSelectedFile(match);
     }
-    setFocusAnnotationId(entry.annotation.id);
+    setFocusAnnotationId(annotationId);
   };
 
   const [isSavingSummaryPdf, setIsSavingSummaryPdf] = useState(false);
   const handleSaveSummaryAsPdf = async () => {
-    if (!accessToken || !materiaContext || materiaSummaryEntries.length === 0 || !currentFolderId) return;
+    if (!accessToken || !materiaContext || !summaryDraftContent || !currentFolderId) return;
     setIsSavingSummaryPdf(true);
     try {
       const { jsPDF } = await import("jspdf");
-      const style = summaryStyle || DEFAULT_SUMMARY_STYLE;
-      const jsPdfFont = style.fontFamily.startsWith("Georgia")
-        ? "times"
-        : style.fontFamily.startsWith("'Courier")
-          ? "courier"
-          : "helvetica";
       const doc = new jsPDF({ unit: "pt", format: "a4" });
       const pageWidth = doc.internal.pageSize.getWidth();
       const pageHeight = doc.internal.pageSize.getHeight();
@@ -1826,30 +1937,24 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
       doc.text(`Resumen - ${materiaContext.materiaName}`, margin, y);
       y += 28;
 
-      const [r, g, b] = hexToRgb(style.color);
-      for (const entry of materiaSummaryEntries) {
-        doc.setFont(jsPdfFont, "normal");
-        doc.setFontSize(style.fontSize);
-        doc.setTextColor(r, g, b);
-        const text = entry.annotation.text || "(imagen/diagrama sin texto)";
-        const lines: string[] = doc.splitTextToSize(text, maxWidth);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(12);
+      doc.setTextColor(20, 20, 20);
+      const parsedDoc = new DOMParser().parseFromString(summaryDraftContent, "text/html");
+      const paragraphs = Array.from(parsedDoc.body.children)
+        .map((el) => el.textContent?.trim() || "")
+        .filter(Boolean);
+      for (const paragraph of paragraphs) {
+        const lines: string[] = doc.splitTextToSize(paragraph, maxWidth);
         for (const line of lines) {
           if (y > pageHeight - margin) {
             doc.addPage();
             y = margin;
           }
           doc.text(line, margin, y);
-          y += style.fontSize * 1.35;
+          y += 16;
         }
-        if (y > pageHeight - margin) {
-          doc.addPage();
-          y = margin;
-        }
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(9);
-        doc.setTextColor(140, 140, 140);
-        doc.text(`${entry.fileName} - pag. ${entry.annotation.page}`, margin, y);
-        y += 20;
+        y += 8;
       }
 
       const blob = doc.output("blob");
@@ -3881,6 +3986,20 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                         onAnnotationRemoved={handleAnnotationRemoved}
                         focusAnnotationId={focusAnnotationId}
                       />
+                    ) : selectedFile.mimeType.startsWith("video/") || selectedFile.mimeType.startsWith("audio/") ? (
+                      <MediaTranscriptViewer
+                        key={selectedFile.id}
+                        fileId={selectedFile.id}
+                        mimeType={selectedFile.mimeType}
+                        accessToken={accessToken}
+                        darkMode={darkMode}
+                        cachedTranscript={currentHighlightFile?.transcript}
+                        onTranscriptReady={handleTranscriptReady}
+                        annotations={currentHighlightFile?.annotations || []}
+                        onAnnotationAdded={handleAnnotationAdded}
+                        onAnnotationRemoved={handleAnnotationRemoved}
+                        focusAnnotationId={focusAnnotationId}
+                      />
                     ) : activeHighlightFileId ? (
                       <PdfHighlightViewer
                         key={activeHighlightFileId}
@@ -3900,9 +4019,9 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                   <MateriaSummaryPanel
                     darkMode={darkMode}
                     materiaName={materiaContext.materiaName}
-                    entries={materiaSummaryEntries}
-                    style={summaryStyle || DEFAULT_SUMMARY_STYLE}
-                    onStyleChange={onSummaryStyleChange}
+                    content={summaryDraftContent}
+                    onContentChange={handleSummaryContentChange}
+                    entryCount={summaryEntryCount}
                     onEntryClick={handleSummaryEntryClick}
                     onSaveAsPdf={handleSaveSummaryAsPdf}
                     isSavingPdf={isSavingSummaryPdf}
