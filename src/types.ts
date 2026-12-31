@@ -776,15 +776,18 @@ export interface StudyMaterialHighlightFile {
 
 // Documento editable del "Resumen" de una materia (ver DriveFolderVisualizer.tsx, split view a la
 // derecha del visor con resaltado) — uno por materia (agrupado igual que StudyMaterialHighlightFile:
-// por pinnedFolderId si la carpeta está fijada, si no por materiaName). A diferencia de antes (una
-// tarjeta de solo lectura por cada marca), esto es un único documento de texto enriquecido real:
-// cada marca nueva se auto-inserta como un bloque más dentro de `content`, y el usuario puede
-// además escribir y formatear libremente alrededor con su propio editor (ver RichTextEditor).
+// por pinnedFolderId si la carpeta está fijada, si no por materiaName). Es un Google Doc real
+// (no un clon propio): `googleDocFileId` es el archivo en la carpeta de Drive de la materia, cada
+// marca nueva se inserta ahí vía la API de Google Docs (ver src/lib/googleDocsSummary.ts), y el
+// usuario lo edita con el editor nativo de Google embebido en MateriaSummaryPanel. `content`
+// (HTML, formato RichTextEditor) queda solo como resabio del editor casero anterior — se usa
+// una única vez, de existir, para volcar ese texto como semilla del Doc recién creado.
 export interface StudyMaterialSummaryDoc {
   id: string; // = pinnedFolderId si existe, si no materiaName
   pinnedFolderId?: string;
   materiaName: string;
-  content: string; // HTML (mismo formato que usa RichTextEditor)
+  content: string; // legado — ver comentario arriba
+  googleDocFileId?: string;
   updatedAt: string;
 }
 
