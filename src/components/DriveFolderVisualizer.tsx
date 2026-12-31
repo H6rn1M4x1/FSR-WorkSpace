@@ -72,7 +72,10 @@ import {
   refetchCategory,
 } from "../lib/firestoreSyncService";
 import { normalizeMateriaName } from "./StudyMaterialBlock";
-import { PinnedStudyFolder, CompletedStudyFile } from "../types";
+import { PinnedStudyFolder, CompletedStudyFile, StudyMaterialHighlightFile, StudyPlanTreeAnnotation } from "../types";
+import { ImageHighlightViewer } from "./ImageHighlightViewer";
+import { MateriaSummaryPanel, DEFAULT_SUMMARY_STYLE, type SummaryStyle, type SummaryEntry } from "./MateriaSummaryPanel";
+import { convertOfficeFileToPdf, isOfficeMimeTypeConvertibleToPdf } from "../lib/driveOfficeConvert";
 
 interface GoogleDriveFile {
   id: string;
@@ -195,6 +198,28 @@ async function uploadPdfToDrive(blob: Blob, accessToken: string, folderId: strin
     { method: "POST", headers: { Authorization: `Bearer ${accessToken}` }, body: form },
   );
   if (!response.ok) throw new Error("No se pudo guardar el diagrama en Drive.");
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const c = hex.startsWith("#") ? hex.slice(1) : hex;
+  return [parseInt(c.slice(0, 2), 16) || 0, parseInt(c.slice(2, 4), 16) || 0, parseInt(c.slice(4, 6), 16) || 0];
+}
+
+// Busca, por nombre exacto dentro de una carpeta puntual, un archivo ya existente — así guardar el
+// PDF del Resumen dos veces actualiza el mismo archivo en vez de ir duplicándolo en Drive.
+async function findExistingDriveFileByName(name: string, folderId: string, accessToken: string): Promise<string | null> {
+  const escaped = name.replace(/'/g, "\\'");
+  const q = encodeURIComponent(`name='${escaped}' and '${folderId}' in parents and trashed=false`);
+  try {
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.files?.[0]?.id ?? null;
+  } catch {
+    return null;
+  }
 }
 
 // Dibuja un bloque ```mermaid de la respuesta del profesor como un diagrama visual (esquemas,
@@ -393,6 +418,13 @@ interface DriveFolderVisualizerProps {
   setPinnedFolders: React.Dispatch<React.SetStateAction<PinnedStudyFolder[]>>;
   completedFiles: CompletedStudyFile[];
   setCompletedFiles: React.Dispatch<React.SetStateAction<CompletedStudyFile[]>>;
+  // Resaltado + transcripción automática al abrir un archivo dentro de una carpeta reconocida
+  // como materia (fijada en Material de Estudio, o con nombre igual al de una materia real) — ver
+  // el bloque "Split view de resaltado" más abajo.
+  highlightFiles: StudyMaterialHighlightFile[];
+  setHighlightFiles: React.Dispatch<React.SetStateAction<StudyMaterialHighlightFile[]>>;
+  summaryStyle?: SummaryStyle;
+  onSummaryStyleChange: (style: SummaryStyle) => void;
   // Pedido de "Material de Estudio" (o del Árbol de Materias) para abrir directamente una carpeta
   // ya fijada: al cambiar, navega ahí (reconstruyendo breadcrumbs desde la raíz) y confirma el
   // pedido con onJumpHandled. `fileId`, si viene, además deja seleccionado ese archivo puntual en
@@ -413,6 +445,10 @@ export default function DriveFolderVisualizer({
   setPinnedFolders,
   completedFiles,
   setCompletedFiles,
+  highlightFiles,
+  setHighlightFiles,
+  summaryStyle,
+  onSummaryStyleChange,
   jumpToFolder,
   onJumpHandled,
 }: DriveFolderVisualizerProps) {
@@ -1608,6 +1644,244 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
   // `fileId` contra `selectedFile` así que deja de aplicar en cuanto el usuario elige otro archivo.
   const [highlightQuoteTarget, setHighlightQuoteTarget] = useState<{ fileId: string; quote: string } | null>(null);
   const [locateStatus, setLocateStatus] = useState<"searching" | "found" | "not-found" | null>(null);
+
+  // --- Split view de resaltado automático ("Resumen" de materia) ---
+  // Nombre de la carpeta actualmente abierta (siempre el último breadcrumb) y, a partir de ahí, si
+  // corresponde a una materia real: primero por carpeta fijada en Material de Estudio (mapeo
+  // explícito folderId -> materiaName), y si no está fijada, por coincidencia de nombre contra las
+  // materias reales del Plan de Estudio (`allMateriaNames`, ya normalizado/sin acentos).
+  const currentFolderName = breadcrumbs[breadcrumbs.length - 1]?.name;
+  const materiaContext = useMemo((): { materiaName: string; pinnedFolderId?: string } | null => {
+    if (!currentFolderId) return null;
+    const pin = pinnedFolders.find((f) => f.folderId === currentFolderId);
+    if (pin) return { materiaName: pin.materiaName, pinnedFolderId: pin.folderId };
+    if (currentFolderName) {
+      const resolved = allMateriaNames.get(normalizeMateriaName(currentFolderName));
+      if (resolved) return { materiaName: resolved };
+    }
+    return null;
+  }, [currentFolderId, currentFolderName, pinnedFolders, allMateriaNames]);
+
+  const splitViewMimeSupported = (mimeType: string) =>
+    mimeType === "application/pdf" || mimeType.startsWith("image/") || isOfficeMimeTypeConvertibleToPdf(mimeType);
+
+  // Word/PowerPoint no se pueden anotar directo: primero se convierten a un PDF real dentro de la
+  // misma carpeta (ver driveOfficeConvert.ts) y ESE PDF es el que entra al visor de resaltado. Si ya
+  // se había convertido antes (hay una fila en `highlightFiles` con `sourceFileId` = este archivo),
+  // se reusa esa conversión en vez de rehacerla cada vez que se vuelve a abrir el mismo apunte.
+  const [convertedPdfFileId, setConvertedPdfFileId] = useState<string | null>(null);
+  const [isConvertingOffice, setIsConvertingOffice] = useState(false);
+  const [convertError, setConvertError] = useState<string | null>(null);
+  useEffect(() => {
+    setConvertedPdfFileId(null);
+    setConvertError(null);
+    if (!selectedFile || !materiaContext || !accessToken || viewerMode !== "preview" || !currentFolderId) return;
+    if (!isOfficeMimeTypeConvertibleToPdf(selectedFile.mimeType)) return;
+    const existingRow = highlightFiles.find((f) => f.sourceFileId === selectedFile.id);
+    if (existingRow) {
+      setConvertedPdfFileId(existingRow.fileId);
+      return;
+    }
+    let cancelled = false;
+    setIsConvertingOffice(true);
+    (async () => {
+      try {
+        const { pdfFileId } = await convertOfficeFileToPdf(
+          selectedFile.id,
+          selectedFile.name,
+          selectedFile.mimeType,
+          currentFolderId,
+          accessToken,
+        );
+        if (cancelled) return;
+        setConvertedPdfFileId(pdfFileId);
+        setHighlightFiles((prev) => [
+          ...prev,
+          {
+            id: pdfFileId,
+            fileId: pdfFileId,
+            fileName: selectedFile.name,
+            pinnedFolderId: materiaContext.pinnedFolderId,
+            materiaName: materiaContext.materiaName,
+            sourceFileId: selectedFile.id,
+            annotations: [],
+            updatedAt: new Date().toISOString(),
+          },
+        ]);
+        fetchFolderContents(currentFolderId, searchQuery);
+      } catch (err: any) {
+        if (!cancelled) setConvertError(err?.message || "No se pudo convertir el archivo a PDF.");
+      } finally {
+        if (!cancelled) setIsConvertingOffice(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedFile?.id, materiaContext, accessToken, viewerMode, currentFolderId]);
+
+  // Id "efectivo" dentro de `highlightFiles` para el archivo abierto ahora: el propio archivo para
+  // PDF/imagen, o el PDF ya convertido para Word/PowerPoint (null mientras se está convirtiendo).
+  const activeHighlightFileId = useMemo(() => {
+    if (!selectedFile) return null;
+    if (selectedFile.mimeType === "application/pdf" || selectedFile.mimeType.startsWith("image/")) return selectedFile.id;
+    if (isOfficeMimeTypeConvertibleToPdf(selectedFile.mimeType)) return convertedPdfFileId;
+    return null;
+  }, [selectedFile, convertedPdfFileId]);
+
+  const currentHighlightFile = useMemo(
+    () => highlightFiles.find((f) => f.id === activeHighlightFileId) || null,
+    [highlightFiles, activeHighlightFileId],
+  );
+
+  // Todas las marcas de TODOS los archivos ya resaltados que pertenecen a esta misma materia (no
+  // solo el archivo abierto ahora) — así el Resumen se arma de punta a punta de la materia, como
+  // pidió el usuario, y no se resetea cada vez que se abre un apunte distinto de la misma carpeta.
+  const materiaSummaryEntries: SummaryEntry[] = useMemo(() => {
+    if (!materiaContext) return [];
+    return highlightFiles
+      .filter((f) =>
+        materiaContext.pinnedFolderId
+          ? f.pinnedFolderId === materiaContext.pinnedFolderId
+          : f.materiaName === materiaContext.materiaName && !f.pinnedFolderId,
+      )
+      .flatMap((f) => f.annotations.map((a) => ({ annotation: a, fileId: f.id, fileName: f.fileName })));
+  }, [highlightFiles, materiaContext]);
+
+  const handleAnnotationAdded = (ann: StudyPlanTreeAnnotation) => {
+    if (!activeHighlightFileId || !selectedFile || !materiaContext) return;
+    setHighlightFiles((prev) => {
+      const idx = prev.findIndex((f) => f.id === activeHighlightFileId);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], annotations: [...next[idx].annotations, ann], updatedAt: new Date().toISOString() };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          id: activeHighlightFileId,
+          fileId: activeHighlightFileId,
+          fileName: selectedFile.name,
+          pinnedFolderId: materiaContext.pinnedFolderId,
+          materiaName: materiaContext.materiaName,
+          annotations: [ann],
+          updatedAt: new Date().toISOString(),
+        },
+      ];
+    });
+  };
+
+  const handleAnnotationRemoved = (id: string) => {
+    if (!activeHighlightFileId) return;
+    setHighlightFiles((prev) =>
+      prev.map((f) =>
+        f.id === activeHighlightFileId
+          ? { ...f, annotations: f.annotations.filter((a) => a.id !== id), updatedAt: new Date().toISOString() }
+          : f,
+      ),
+    );
+  };
+
+  // Permite volver al iframe simple de Drive para ESTE archivo puntual ("Ver sin resaltar") — se
+  // resetea apenas se cambia de archivo, para no arrastrar la preferencia al siguiente apunte.
+  const [splitViewDismissed, setSplitViewDismissed] = useState(false);
+  useEffect(() => {
+    setSplitViewDismissed(false);
+  }, [selectedFile?.id]);
+
+  const [focusAnnotationId, setFocusAnnotationId] = useState<string | null>(null);
+  const handleSummaryEntryClick = (entry: SummaryEntry) => {
+    if (entry.fileId !== activeHighlightFileId) {
+      const match = files.find((f) => f.id === entry.fileId);
+      if (!match) return;
+      setSelectedFile(match);
+    }
+    setFocusAnnotationId(entry.annotation.id);
+  };
+
+  const [isSavingSummaryPdf, setIsSavingSummaryPdf] = useState(false);
+  const handleSaveSummaryAsPdf = async () => {
+    if (!accessToken || !materiaContext || materiaSummaryEntries.length === 0 || !currentFolderId) return;
+    setIsSavingSummaryPdf(true);
+    try {
+      const { jsPDF } = await import("jspdf");
+      const style = summaryStyle || DEFAULT_SUMMARY_STYLE;
+      const jsPdfFont = style.fontFamily.startsWith("Georgia")
+        ? "times"
+        : style.fontFamily.startsWith("'Courier")
+          ? "courier"
+          : "helvetica";
+      const doc = new jsPDF({ unit: "pt", format: "a4" });
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const pageHeight = doc.internal.pageSize.getHeight();
+      const margin = 48;
+      const maxWidth = pageWidth - margin * 2;
+      let y = margin;
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(18);
+      doc.setTextColor(0, 0, 0);
+      doc.text(`Resumen - ${materiaContext.materiaName}`, margin, y);
+      y += 28;
+
+      const [r, g, b] = hexToRgb(style.color);
+      for (const entry of materiaSummaryEntries) {
+        doc.setFont(jsPdfFont, "normal");
+        doc.setFontSize(style.fontSize);
+        doc.setTextColor(r, g, b);
+        const text = entry.annotation.text || "(imagen/diagrama sin texto)";
+        const lines: string[] = doc.splitTextToSize(text, maxWidth);
+        for (const line of lines) {
+          if (y > pageHeight - margin) {
+            doc.addPage();
+            y = margin;
+          }
+          doc.text(line, margin, y);
+          y += style.fontSize * 1.35;
+        }
+        if (y > pageHeight - margin) {
+          doc.addPage();
+          y = margin;
+        }
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(9);
+        doc.setTextColor(140, 140, 140);
+        doc.text(`${entry.fileName} - pag. ${entry.annotation.page}`, margin, y);
+        y += 20;
+      }
+
+      const blob = doc.output("blob");
+      const targetFolderId = materiaContext.pinnedFolderId || currentFolderId;
+      const fileName = `Resumen - ${materiaContext.materiaName}.pdf`;
+      const existingId = await findExistingDriveFileByName(fileName, targetFolderId, accessToken);
+      if (existingId) {
+        const res = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=media`, {
+          method: "PATCH",
+          headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/pdf" },
+          body: blob,
+        });
+        if (!res.ok) throw new Error("No se pudo actualizar el PDF del resumen en Drive.");
+      } else {
+        const metadata = { name: fileName, parents: [targetFolderId] };
+        const form = new FormData();
+        form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
+        form.append("file", blob, fileName);
+        const res = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${accessToken}` },
+          body: form,
+        });
+        if (!res.ok) throw new Error("No se pudo guardar el PDF del resumen en Drive.");
+      }
+      setSuccessMsg(`Resumen guardado como "${fileName}" en Drive.`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "No se pudo guardar el resumen como PDF.");
+    } finally {
+      setIsSavingSummaryPdf(false);
+    }
+  };
 
   // "Material de Estudio" (o el Árbol de Materias) manda a abrir acá una carpeta ya fijada (las
   // carpetas ahí son solo visuales). Espera a que facultadFolderId ya esté resuelto para no pisar
@@ -3556,6 +3830,82 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                     mode="view"
                     locateQuote={highlightQuoteTarget.quote}
                     onLocateStatusChange={setLocateStatus}
+                  />
+                </div>
+              </div>
+            ) : materiaContext &&
+              viewerMode === "preview" &&
+              splitViewMimeSupported(selectedFile.mimeType) &&
+              highlightQuoteTarget?.fileId !== selectedFile.id &&
+              !splitViewDismissed ? (
+              <div className="flex-1 flex flex-col md:flex-row min-h-0">
+                <div className="flex-1 min-w-0 min-h-0 flex flex-col border-b md:border-b-0 md:border-r border-zinc-200 dark:border-zinc-800/60">
+                  <div className="shrink-0 flex items-center gap-1.5 px-3.5 py-2 text-[10px] font-bold bg-primary/10 text-primary">
+                    <Sparkles className="w-3 h-3 shrink-0" />
+                    <span className="truncate">Resaltado automático — {materiaContext.materiaName}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSplitViewDismissed(true)}
+                      className="ml-auto underline cursor-pointer shrink-0"
+                    >
+                      Ver sin resaltar
+                    </button>
+                  </div>
+                  <div className="flex-1 min-h-0">
+                    {isOfficeMimeTypeConvertibleToPdf(selectedFile.mimeType) && !activeHighlightFileId ? (
+                      <div className="flex flex-col items-center justify-center h-full gap-2 text-center px-4">
+                        {convertError ? (
+                          <>
+                            <AlertTriangle className="w-6 h-6 text-red-500" />
+                            <p className="text-xs text-red-500 font-semibold">{convertError}</p>
+                          </>
+                        ) : (
+                          <>
+                            <Loader2 className="w-6 h-6 text-primary animate-spin" />
+                            <p className="text-xs text-slate-400 dark:text-zinc-500">
+                              {isConvertingOffice
+                                ? "Convirtiendo a PDF para poder resaltarlo…"
+                                : "Preparando el documento…"}
+                            </p>
+                          </>
+                        )}
+                      </div>
+                    ) : selectedFile.mimeType.startsWith("image/") ? (
+                      <ImageHighlightViewer
+                        key={selectedFile.id}
+                        fileId={selectedFile.id}
+                        accessToken={accessToken}
+                        darkMode={darkMode}
+                        annotations={currentHighlightFile?.annotations || []}
+                        onAnnotationAdded={handleAnnotationAdded}
+                        onAnnotationRemoved={handleAnnotationRemoved}
+                        focusAnnotationId={focusAnnotationId}
+                      />
+                    ) : activeHighlightFileId ? (
+                      <PdfHighlightViewer
+                        key={activeHighlightFileId}
+                        fileId={activeHighlightFileId}
+                        accessToken={accessToken}
+                        darkMode={darkMode}
+                        mode="live"
+                        annotations={currentHighlightFile?.annotations || []}
+                        onAnnotationAdded={handleAnnotationAdded}
+                        onAnnotationRemoved={handleAnnotationRemoved}
+                        focusAnnotationId={focusAnnotationId}
+                      />
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex-1 md:flex-initial md:w-[320px] md:shrink-0 min-h-0">
+                  <MateriaSummaryPanel
+                    darkMode={darkMode}
+                    materiaName={materiaContext.materiaName}
+                    entries={materiaSummaryEntries}
+                    style={summaryStyle || DEFAULT_SUMMARY_STYLE}
+                    onStyleChange={onSummaryStyleChange}
+                    onEntryClick={handleSummaryEntryClick}
+                    onSaveAsPdf={handleSaveSummaryAsPdf}
+                    isSavingPdf={isSavingSummaryPdf}
                   />
                 </div>
               </div>

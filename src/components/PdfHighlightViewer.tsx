@@ -396,13 +396,19 @@ export function PdfHighlightViewer({
   onSkip,
   locateQuote,
   onLocateStatusChange,
+  onAnnotationAdded,
+  onAnnotationRemoved,
+  focusAnnotationId,
 }: {
   fileId: string;
   accessToken: string | null;
   darkMode: boolean;
   // "view": solo muestra el archivo con sus marcas guardadas (si tiene). "select": deja crear
   // marcas nuevas (una o varias, de los 3 tipos) y confirmarlas con `onSave`, o saltear con `onSkip`.
-  mode: "view" | "select";
+  // "live": igual herramientas que "select", pero cada marca se confirma SOLA al crearla (sin paso
+  // de "Guardar" — ver `onAnnotationAdded`/`onAnnotationRemoved`), para el panel de Resumen que se
+  // arma mientras se va marcando (ver MateriaSummaryPanel / DriveFolderVisualizer).
+  mode: "view" | "select" | "live";
   annotations?: StudyPlanTreeAnnotation[];
   onSave?: (annotations: StudyPlanTreeAnnotation[]) => void;
   onSkip?: () => void;
@@ -411,6 +417,16 @@ export function PdfHighlightViewer({
   // que la contiene, y la resalta automáticamente ahí.
   locateQuote?: string;
   onLocateStatusChange?: (status: "searching" | "found" | "not-found") => void;
+  // Solo en modo "live": se dispara apenas se agrega/quita una marca, para que el panel de Resumen
+  // quede sincronizado al toque (sin Undo/Redo en este modo — por eso alcanza con estos dos, ver
+  // `addPendingAnnotation`/`removePendingAnnotation`).
+  onAnnotationAdded?: (annotation: StudyPlanTreeAnnotation) => void;
+  onAnnotationRemoved?: (id: string) => void;
+  // Id de una marca YA conocida (propia o de `annotations`) a la que saltar directo — a diferencia
+  // de `locateQuote` no hace falta buscarla de nuevo en el texto: ya se sabe su página exacta, así
+  // que solo cambia de página y centra esa marca en pantalla (ver el panel de Resumen, que conoce
+  // el id de cada entrada que ya marcó).
+  focusAnnotationId?: string | null;
 }) {
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
@@ -579,23 +595,33 @@ export function PdfHighlightViewer({
 
   const addPendingAnnotation = (rects: NormRect[], text?: string) => {
     uiSounds.click();
+    const newAnnotation: StudyPlanTreeAnnotation = {
+      id: newAnnotationId(),
+      type: activeTool.type,
+      color: activeTool.color,
+      underlineStyle: activeTool.type === "underline" ? activeTool.underlineStyle : undefined,
+      page: currentPage,
+      rects,
+      text: text || undefined,
+    };
+    if (mode === "live") {
+      // Sin historial de deshacer en este modo (ver el prop `focusAnnotationId`/`onAnnotationAdded`
+      // de arriba) — cada marca se confirma sola, así el padre siempre tiene la lista real.
+      setPendingAnnotations((prev) => [...prev, newAnnotation]);
+      onAnnotationAdded?.(newAnnotation);
+      return;
+    }
     pushHistory();
-    setPendingAnnotations((prev) => [
-      ...prev,
-      {
-        id: newAnnotationId(),
-        type: activeTool.type,
-        color: activeTool.color,
-        underlineStyle: activeTool.type === "underline" ? activeTool.underlineStyle : undefined,
-        page: currentPage,
-        rects,
-        text: text || undefined,
-      },
-    ]);
+    setPendingAnnotations((prev) => [...prev, newAnnotation]);
   };
 
   const removePendingAnnotation = (id: string) => {
     uiSounds.click();
+    if (mode === "live") {
+      setPendingAnnotations((prev) => prev.filter((a) => a.id !== id));
+      onAnnotationRemoved?.(id);
+      return;
+    }
     pushHistory();
     setPendingAnnotations((prev) => prev.filter((a) => a.id !== id));
   };
@@ -619,7 +645,7 @@ export function PdfHighlightViewer({
   };
 
   const handleTextSelectionEnd = () => {
-    if (mode !== "select" || drawMode) return;
+    if ((mode !== "select" && mode !== "live") || drawMode) return;
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed || !textLayerRef.current || !pageContainerRef.current) return;
     const range = selection.getRangeAt(0);
@@ -689,7 +715,7 @@ export function PdfHighlightViewer({
 
   const visibleAnnotations: StudyPlanTreeAnnotation[] = useMemo(() => {
     const located = locatedAnnotation && locatedAnnotation.page === currentPage ? [locatedAnnotation] : [];
-    if (mode === "select") return [...pendingAnnotations.filter((a) => a.page === currentPage), ...located];
+    if (mode === "select" || mode === "live") return [...pendingAnnotations.filter((a) => a.page === currentPage), ...located];
     if (mode === "view") return [...(annotations || []).filter((a) => a.page === currentPage), ...located];
     return located;
   }, [mode, pendingAnnotations, annotations, currentPage, locatedAnnotation]);
@@ -698,13 +724,42 @@ export function PdfHighlightViewer({
   // texto — en modo dibujo ya hay un cursor de cruz propio (más claro para esa acción puntual), y
   // en modo "view" no hay ninguna herramienta activa.
   const textLayerCursor = useMemo(() => {
-    if (mode !== "select" || drawMode) return undefined;
+    if ((mode !== "select" && mode !== "live") || drawMode) return undefined;
     return toolCursor(activeTool.type, activeTool.color);
   }, [mode, drawMode, activeTool.type, activeTool.color]);
+
+  // Salto directo a una marca YA conocida (mismo mecanismo de "centrar en pantalla" que
+  // `locatedAnnotation`, pero sin tener que volver a buscarla por texto): cambia de página si hace
+  // falta, y el useEffect de más abajo (que mira `data-mark-id` recién pintado) hace el scroll.
+  const [focusedMarkId, setFocusedMarkId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focusAnnotationId) return;
+    const pool = mode === "view" ? annotations : pendingAnnotations;
+    const target = pool?.find((a) => a.id === focusAnnotationId);
+    if (!target) return;
+    setCurrentPage(target.page);
+    setFocusedMarkId(target.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusAnnotationId]);
+
+  useEffect(() => {
+    if (!focusedMarkId) return;
+    const el = pageContainerRef.current?.querySelector(`[data-mark-id="${focusedMarkId}"]`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      setFocusedMarkId(null);
+    }
+    // Si la marca todavía no está en el DOM (recién se cambió de página, falta que termine de
+    // renderizar esa página) este efecto se vuelve a disparar solo cuando `canvasSize` cambie.
+  }, [focusedMarkId, canvasSize]);
 
   const btnClass = `p-1.5 rounded-full transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${
     darkMode ? "text-zinc-300 hover:bg-zinc-700" : "text-zinc-600 hover:bg-zinc-200"
   }`;
+  // "live" tiene las mismas herramientas de marcado que "select" (resaltar/subrayar/tachar,
+  // recuadro, clic para quitar) — lo único que no tiene es Undo/Redo ni el pie de "Guardar" (cada
+  // marca ya se confirma sola, ver `addPendingAnnotation`).
+  const canAnnotate = mode === "select" || mode === "live";
 
   return (
     <div className="w-full h-full flex flex-col min-h-0">
@@ -740,7 +795,7 @@ export function PdfHighlightViewer({
           </button>
         </div>
         <div className="flex items-center gap-0.5">
-          {mode === "select" && (
+          {canAnnotate && (
             <button
               type="button"
               title="Dibujar un recuadro (para marcar algo sin texto, como una imagen)"
@@ -786,8 +841,8 @@ export function PdfHighlightViewer({
       </div>
 
       {/* Fila 2: selector de herramienta de marcado (resaltar / subrayar / tachar), con popover de
-          color (y estilo, para subrayar) — solo en modo "select". */}
-      {mode === "select" && (
+          color (y estilo, para subrayar) — en "select" y "live". */}
+      {canAnnotate && (
         <div className={`border-b shrink-0 ${darkMode ? "border-zinc-800" : "border-zinc-150"}`}>
           <div className="flex items-center gap-1 px-2.5 py-1.5">
             {TOOLS.map((tool) => {
@@ -898,7 +953,7 @@ export function PdfHighlightViewer({
               style={textLayerCursor ? { cursor: textLayerCursor } : undefined}
               onMouseUp={handleTextSelectionEnd}
             />
-            {mode === "select" && drawMode && (
+            {canAnnotate && drawMode && (
               <div
                 className="absolute inset-0 cursor-crosshair"
                 onMouseDown={handleDrawStart}
@@ -916,7 +971,7 @@ export function PdfHighlightViewer({
               annotations={visibleAnnotations}
               containerWidth={canvasSize.width}
               containerHeight={canvasSize.height}
-              removable={mode === "select"}
+              removable={canAnnotate}
               onRemove={removePendingAnnotation}
             />
           </div>

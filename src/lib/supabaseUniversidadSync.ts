@@ -192,6 +192,32 @@ const TABLES: Record<string, TableConfig> = {
       return out;
     },
   },
+  study_material_highlights: {
+    table: "study_material_highlights",
+    toRow: (item, userId) => ({
+      id: String(item.id),
+      user_id: userId,
+      file_id: item.fileId ?? null,
+      file_name: item.fileName ?? null,
+      pinned_folder_id: item.pinnedFolderId ?? null,
+      materia_name: item.materiaName ?? null,
+      source_file_id: item.sourceFileId ?? null,
+      annotations: item.annotations ?? [],
+    }),
+    fromRow: (row) => {
+      const out: Row = {
+        id: row.id,
+        fileId: row.file_id ?? "",
+        fileName: row.file_name ?? "",
+        materiaName: row.materia_name ?? "",
+        annotations: row.annotations ?? [],
+      };
+      put(out, "pinnedFolderId", row.pinned_folder_id);
+      put(out, "sourceFileId", row.source_file_id);
+      put(out, "updatedAt", row.updated_at);
+      return out;
+    },
+  },
   ai_exams: {
     table: "ai_exams",
     toRow: (item, userId) => ({

@@ -743,6 +743,25 @@ export interface StudyPlanTree {
   attachments?: Record<string, StudyPlanTreeAttachment>;
 }
 
+// Resaltado/transcripción en vivo de un archivo dentro de una carpeta reconocida como materia
+// (ver DriveFolderVisualizer.tsx, split view "Resumen"). A diferencia de StudyPlanTreeAttachment
+// (que cuelga de un nodo del árbol de IA), esto se dispara abriendo CUALQUIER archivo dentro de
+// una carpeta fijada o con nombre de materia, sin pasar por el árbol — por eso vive en su propia
+// tabla, una fila por archivo, agrupada por pinnedFolderId/materiaName para armar el resumen
+// conjunto de la materia en el panel derecho.
+export interface StudyMaterialHighlightFile {
+  id: string; // = fileId (el PDF real: nativo, o la conversión subida para Word/PowerPoint)
+  fileId: string;
+  fileName: string;
+  pinnedFolderId?: string; // si la carpeta está fijada en Material de Estudio
+  materiaName: string;
+  // Para Word/PowerPoint: id del archivo ORIGINAL de Office del que `fileId` es la conversión a
+  // PDF subida a la misma carpeta — permite reusar esa conversión sin rehacerla la próxima vez.
+  sourceFileId?: string;
+  annotations: StudyPlanTreeAnnotation[];
+  updatedAt: string;
+}
+
 // --- Exámenes con IA (generados y corregidos por Gemini a partir del material de la materia) ---
 // Distinto de `ExamenItem` (arriba): eso es el CALENDARIO de exámenes reales de la facultad
 // (fecha/aula/nota de un parcial o final); esto es un examen de PRÁCTICA que arma y corrige la IA.
