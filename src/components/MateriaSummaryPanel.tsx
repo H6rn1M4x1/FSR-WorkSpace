@@ -6,12 +6,15 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-// Un bloque por marca: el "chip" de arriba (no editable — contenteditable="false" lo saca del
-// flujo de edición normal así se puede seguir escribiendo/borrando el resto del documento sin
-// que se interponga) es lo único que dispara el salto al archivo de origen; el texto de abajo
-// queda como contenido normal, libre para que el usuario lo edite o lo borre como cualquier otro
-// párrafo. `data-entry-id` en el contenedor es lo que permite borrar el bloque entero si se
-// elimina la marca correspondiente en el visor de la izquierda.
+// Cada marca se pega como texto resaltado DENTRO del párrafo (mismo color con el que se
+// resaltó en el documento de origen — misma idea que pegar un recorte ya marcado en un Google
+// Doc), no como un bloque con su propia tarjeta/chip — así el Resumen se lee como una página
+// continua, no como una lista de notas. El span resaltado (contenteditable="false", lo saca
+// del flujo de edición normal para que el resto del texto se pueda escribir/borrar libremente
+// alrededor) es lo único que dispara el salto al archivo de origen al clickearlo; el título
+// con el archivo/página queda como tooltip nativo (hover), no como texto siempre visible.
+// `data-entry-id` en el párrafo es lo que permite borrar la marca entera si se elimina la
+// marca correspondiente en el visor de la izquierda.
 export function buildSummaryEntryHtml(entry: {
   annotationId: string;
   fileId: string;
@@ -21,12 +24,11 @@ export function buildSummaryEntryHtml(entry: {
   text: string;
 }): string {
   const text = escapeHtml(entry.text || "(imagen/diagrama sin texto)").replace(/\n/g, "<br>");
-  const label = escapeHtml(`${entry.fileName} · ${entry.locationLabel}`);
+  const title = escapeHtml(`Ir a ${entry.fileName} · ${entry.locationLabel}`);
   return (
-    `<div data-entry-id="${entry.annotationId}" style="border-left:3px solid ${entry.color};padding:1px 0 10px 10px;margin:6px 0;">` +
-    `<span contenteditable="false" data-jump-file="${entry.fileId}" data-jump-ann="${entry.annotationId}" style="cursor:pointer;font-size:10px;font-weight:700;opacity:0.55;user-select:none;display:inline-block;margin-bottom:3px;">📍 ${label}</span>` +
-    `<div>${text}</div>` +
-    `</div>`
+    `<p data-entry-id="${entry.annotationId}" style="margin:4px 0;">` +
+    `<span contenteditable="false" data-jump-file="${entry.fileId}" data-jump-ann="${entry.annotationId}" title="${title}" style="cursor:pointer;background-color:${entry.color}61;border-radius:2px;padding:0.5px 2px;">${text}</span>` +
+    `</p>`
   );
 }
 
