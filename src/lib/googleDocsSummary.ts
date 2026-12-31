@@ -1,19 +1,12 @@
 // "Resumen" de cada materia = un Google Doc real (no un clon hecho por nosotros), creado dentro
-// de la misma carpeta de Drive de la materia la primera vez que hace falta, y de ahí en más
-// editable con el editor nativo de Google (se embebe en MateriaSummaryPanel). Cada vez que se
-// resalta algo en el documento de origen, el texto se inserta acá vía la API real de Google Docs
-// (batchUpdate), con el mismo color de fondo que el resaltado y un link de vuelta al archivo.
-
-function hexToRgbFloat(hex: string): { red: number; green: number; blue: number } {
-  const clean = hex.replace("#", "");
-  const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean;
-  const num = parseInt(full, 16) || 0;
-  return {
-    red: ((num >> 16) & 255) / 255,
-    green: ((num >> 8) & 255) / 255,
-    blue: (num & 255) / 255,
-  };
-}
+// de la misma carpeta de Drive de la materia la primera vez que hace falta (recién cuando se hace
+// el primer resaltado, no al abrir la carpeta), y de ahí en más editable con el editor nativo de
+// Google (se embebe en MateriaSummaryPanel). Cada vez que se resalta algo en el documento de
+// origen, el texto se inserta acá vía la API real de Google Docs (batchUpdate), como un link de
+// vuelta al archivo — sin color de fondo propio: Google Docs no tiene forma de mostrar un estilo
+// "al pasar el mouse", así que en vez de un resaltado siempre encendido se deja el texto con el
+// aspecto de link nativo de Docs (apretando Ctrl+click abre el archivo de origen, atajo propio de
+// Google Docs en modo edición).
 
 async function driveFetch(url: string, accessToken: string, init?: RequestInit) {
   const res = await fetch(url, {
@@ -37,7 +30,7 @@ export async function createMateriaSummaryDoc(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      name: `Resumen - ${materiaName}`,
+      name: `${materiaName} - Resumen`,
       mimeType: "application/vnd.google-apps.document",
       parents: [folderId],
     }),
@@ -52,13 +45,13 @@ function sourceFileUrl(fileId: string, page?: number): string {
   return page ? `${base}#page=${page}` : base;
 }
 
-// Inserta un resaltado nuevo al final del documento: un párrafo con el texto resaltado (mismo
-// color de fondo que en el documento de origen) convertido en link al archivo de origen — para que
-// clickearlo desde el editor de Google abra ese archivo (no el punto exacto dentro del visor de la
-// app, que un Doc real no puede disparar, pero sí el archivo y, en PDFs, la página).
+// Inserta un resaltado nuevo al final del documento: un párrafo con el texto resaltado convertido
+// en link al archivo de origen — para que Ctrl+click desde el editor de Google abra ese archivo (no
+// el punto exacto dentro del visor de la app, que un Doc real no puede disparar, pero sí el
+// archivo y, en PDFs, la página).
 export async function appendHighlightToDoc(
   docId: string,
-  entry: { text: string; color: string; sourceFileId: string; page?: number },
+  entry: { text: string; sourceFileId: string; page?: number },
   accessToken: string,
 ): Promise<void> {
   const current = await driveFetch(
@@ -82,10 +75,9 @@ export async function appendHighlightToDoc(
           updateTextStyle: {
             range: { startIndex, endIndex: startIndex + text.length },
             textStyle: {
-              backgroundColor: { color: { rgbColor: hexToRgbFloat(entry.color) } },
               link: { url: sourceFileUrl(entry.sourceFileId, entry.page) },
             },
-            fields: "backgroundColor,link",
+            fields: "link",
           },
         },
       ],
