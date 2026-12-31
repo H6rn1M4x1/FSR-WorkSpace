@@ -137,6 +137,41 @@ export class GeminiService {
     return `/api/gemini/video-download?operationName=${encodeURIComponent(operationName)}`;
   }
 
+  // Arranca la transcripción de un video/audio que ya está en Drive (clases grabadas) — el archivo
+  // puede pesar cientos de MB, así que en vez de mandarlo en el body se sube del lado del
+  // servidor a la Files API de Gemini; por eso esto solo dispara el trabajo y devuelve un jobId
+  // para consultar con checkMediaTranscriptionStatus.
+  static async startMediaTranscription(driveFileId: string, accessToken: string): Promise<string> {
+    const res = await fetch("/api/gemini/transcript-start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ driveFileId }),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.error || "Error al iniciar la transcripción.");
+    }
+    const data = await res.json();
+    return data.jobId;
+  }
+
+  static async checkMediaTranscriptionStatus(jobId: string): Promise<{
+    status: "uploading" | "processing" | "done" | "error";
+    transcript?: { text: string; segments: { startSec: number; endSec: number; text: string }[] };
+    error?: string;
+  }> {
+    const res = await fetch("/api/gemini/transcript-status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jobId }),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.error || "Error al consultar la transcripción.");
+    }
+    return res.json();
+  }
+
   // Call Video Analysis route
   static async analyzeVideo(base64Video: string, question: string, mimeType: string = "video/mp4"): Promise<string> {
     const res = await fetch("/api/gemini/analyze-video", {

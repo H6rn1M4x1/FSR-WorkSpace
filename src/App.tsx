@@ -91,6 +91,7 @@ import {
   PinnedStudyFolder,
   CompletedStudyFile,
   StudyMaterialHighlightFile,
+  StudyMaterialSummaryDoc,
   StudyPlanTree,
   Exam
 } from "./types";
@@ -695,6 +696,7 @@ export default function App() {
   const [pinnedStudyFolders, setPinnedStudyFolders] = useState<PinnedStudyFolder[]>([]);
   const [completedStudyFiles, setCompletedStudyFiles] = useState<CompletedStudyFile[]>([]);
   const [studyMaterialHighlights, setStudyMaterialHighlights] = useState<StudyMaterialHighlightFile[]>([]);
+  const [studyMaterialSummaryDocs, setStudyMaterialSummaryDocs] = useState<StudyMaterialSummaryDoc[]>([]);
   const [studyPlanTree, setStudyPlanTree] = useState<StudyPlanTree[]>([]);
   // Exámenes de práctica armados/corregidos por IA — colección propia ("ai_exams", NO "examenes":
   // esa ya existe para el calendario de exámenes reales de la facultad, es un concepto distinto).
@@ -1189,6 +1191,7 @@ export default function App() {
       { key: "pinned_study_folders", targetUserId: currentUserId, setState: setPinnedStudyFolders },
       { key: "completed_study_files", targetUserId: currentUserId, setState: setCompletedStudyFiles },
       { key: "study_material_highlights", targetUserId: currentUserId, setState: setStudyMaterialHighlights },
+      { key: "study_material_summary_docs", targetUserId: currentUserId, setState: setStudyMaterialSummaryDocs },
       { key: "study_plan_tree", targetUserId: currentUserId, setState: setStudyPlanTree },
       { key: "ai_exams", targetUserId: currentUserId, setState: setExams }
     ];
@@ -1370,6 +1373,7 @@ export default function App() {
         pinnedStudyFolders,
         completedStudyFiles,
         studyMaterialHighlights,
+        studyMaterialSummaryDocs,
         backupDate: new Date().toISOString()
       };
 
@@ -1446,6 +1450,7 @@ export default function App() {
             if (Array.isArray(backup.pinnedStudyFolders)) { setPinnedStudyFolders(deepReplaceColors(backup.pinnedStudyFolders, themeColor)); StorageService.setPinnedStudyFolders(backup.pinnedStudyFolders); }
             if (Array.isArray(backup.completedStudyFiles)) { setCompletedStudyFiles(deepReplaceColors(backup.completedStudyFiles, themeColor)); StorageService.setCompletedStudyFiles(backup.completedStudyFiles); }
             if (Array.isArray(backup.studyMaterialHighlights)) { setStudyMaterialHighlights(deepReplaceColors(backup.studyMaterialHighlights, themeColor)); StorageService.setStudyMaterialHighlights(backup.studyMaterialHighlights); }
+            if (Array.isArray(backup.studyMaterialSummaryDocs)) { setStudyMaterialSummaryDocs(backup.studyMaterialSummaryDocs); StorageService.setStudyMaterialSummaryDocs(backup.studyMaterialSummaryDocs); }
             if (Array.isArray(backup.alimentacionLogs)) { setAlimentacionLogs(deepReplaceColors(backup.alimentacionLogs, themeColor)); StorageService.setAlimentacionLogs(backup.alimentacionLogs); }
             if (Array.isArray(backup.disponibilidadMedicamentos)) { setDisponibilidadMedicamentos(deepReplaceColors(backup.disponibilidadMedicamentos, themeColor)); StorageService.setDisponibilidadMedicamentos(backup.disponibilidadMedicamentos); }
             if (Array.isArray(backup.medicamentosDetallados)) { setMedicamentosDetallados(deepReplaceColors(backup.medicamentosDetallados, themeColor)); StorageService.setMedicamentosDetallados(backup.medicamentosDetallados); }
@@ -1602,6 +1607,7 @@ export default function App() {
             if (Array.isArray(backup.pinnedStudyFolders)) { setPinnedStudyFolders(backup.pinnedStudyFolders); }
             if (Array.isArray(backup.completedStudyFiles)) { setCompletedStudyFiles(backup.completedStudyFiles); }
             if (Array.isArray(backup.studyMaterialHighlights)) { setStudyMaterialHighlights(backup.studyMaterialHighlights); }
+            if (Array.isArray(backup.studyMaterialSummaryDocs)) { setStudyMaterialSummaryDocs(backup.studyMaterialSummaryDocs); }
 
             setDriveStatusMessage("Datos sincronizados automáticamente desde Google Drive.");
             console.log("Cargado automático desde Google Drive completado.");
@@ -1822,6 +1828,16 @@ export default function App() {
       }
     }
   }, [studyMaterialHighlights, isInitialLoadDone]);
+
+  useEffect(() => {
+    if (isInitialLoadDone) {
+      if (!isRemoteUpdateRef.current) {
+        StorageService.setStudyMaterialSummaryDocs(studyMaterialSummaryDocs);
+      } else {
+        setStoredDataSilent("study_material_summary_docs", studyMaterialSummaryDocs);
+      }
+    }
+  }, [studyMaterialSummaryDocs, isInitialLoadDone]);
 
   // Helper to construct all current active events across the workspace for calendar syncing
   const getAllEventsForSync = () => {
@@ -2896,10 +2912,8 @@ export default function App() {
                   setCompletedStudyFiles={setCompletedStudyFiles}
                   studyMaterialHighlights={studyMaterialHighlights}
                   setStudyMaterialHighlights={setStudyMaterialHighlights}
-                  summaryStyle={userProfile?.studyHighlightSummaryStyle}
-                  onSummaryStyleChange={(style) =>
-                    setUserProfile((prev) => (prev ? { ...prev, studyHighlightSummaryStyle: style } : prev))
-                  }
+                  studyMaterialSummaryDocs={studyMaterialSummaryDocs}
+                  setStudyMaterialSummaryDocs={setStudyMaterialSummaryDocs}
                   studyPlanTree={studyPlanTree}
                   setStudyPlanTree={setStudyPlanTree}
                   exams={exams}

@@ -203,6 +203,7 @@ const TABLES: Record<string, TableConfig> = {
       materia_name: item.materiaName ?? null,
       source_file_id: item.sourceFileId ?? null,
       annotations: item.annotations ?? [],
+      transcript: item.transcript ?? null,
     }),
     fromRow: (row) => {
       const out: Row = {
@@ -214,6 +215,23 @@ const TABLES: Record<string, TableConfig> = {
       };
       put(out, "pinnedFolderId", row.pinned_folder_id);
       put(out, "sourceFileId", row.source_file_id);
+      put(out, "updatedAt", row.updated_at);
+      put(out, "transcript", row.transcript);
+      return out;
+    },
+  },
+  study_material_summary_docs: {
+    table: "study_material_summary_docs",
+    toRow: (item, userId) => ({
+      id: String(item.id),
+      user_id: userId,
+      pinned_folder_id: item.pinnedFolderId ?? null,
+      materia_name: item.materiaName ?? null,
+      content: item.content ?? "",
+    }),
+    fromRow: (row) => {
+      const out: Row = { id: row.id, materiaName: row.materia_name ?? "", content: row.content ?? "" };
+      put(out, "pinnedFolderId", row.pinned_folder_id);
       put(out, "updatedAt", row.updated_at);
       return out;
     },

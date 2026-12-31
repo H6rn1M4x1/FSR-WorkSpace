@@ -413,6 +413,72 @@ function friendlyErrorMessage(e: any): string {
   return (typeof e?.message === "string" && e.message) || "Error al comunicarse con Gemini.";
 }
 
+// --- Transcripción de video/audio (Material de Estudio) vía Gemini Files API ---
+//
+// El archivo puede pesar cientos de MB (una clase grabada entera), muy por encima de lo que
+// conviene mandar como base64 inline (overhead de ~33% + el límite de 50MB del body-parser). Por
+// eso en vez de los endpoints de arriba (transcribe/analyze-video, pensados para clips cortos) acá
+// se sube el archivo a la Files API de Gemini (que lo procesa en su propio storage temporal) y
+// recién después se le pide la transcripción por referencia (`fileData`), sin mandar los bytes de
+// nuevo. Como la descarga de Drive + subida a Gemini puede tardar bastante, el pedido no se espera
+// en un solo request (los proxies de por medio suelen cortar conexiones largas): "start" dispara el
+// trabajo en memoria y devuelve enseguida, "status" se consulta por polling desde el cliente — mismo
+// patrón que ya usan generate-video/video-status para Veo más arriba.
+type TranscriptJob = {
+  status: "uploading" | "processing" | "done" | "error";
+  transcript?: { text: string; segments: { startSec: number; endSec: number; text: string }[] };
+  error?: string;
+  createdAt: number;
+};
+const transcriptJobs = new Map<string, TranscriptJob>();
+
+function sweepOldTranscriptJobs() {
+  const cutoff = Date.now() - 60 * 60 * 1000;
+  for (const [id, job] of transcriptJobs) {
+    if (job.createdAt < cutoff) transcriptJobs.delete(id);
+  }
+}
+
+const TRANSCRIPTION_PROMPT = `Transcribí TODO lo que se habla en este archivo de audio/video, de principio a fin. Si el audio está en español, transcribilo en español; si está en otro idioma, transcribilo en ese mismo idioma (no traduzcas).
+
+Dividí la transcripción en párrafos cortos (cada vez que cambia de tema, de quien habla, o pasan entre 15 y 30 segundos). Al principio de CADA párrafo agregá la marca de tiempo exacta en que empieza, con este formato exacto: [MM:SS] (o [H:MM:SS] si el archivo dura más de una hora), seguida de un espacio y el texto de ese párrafo.
+
+No agregues títulos, resúmenes, ni ningún comentario tuyo — SOLO los párrafos con su marca de tiempo. Si hay tramos en silencio o sin habla, simplemente omitilos. Ejemplo del formato esperado:
+
+[00:00] Texto del primer párrafo acá.
+[00:24] Texto del segundo párrafo acá.
+[01:12] Texto del tercer párrafo acá.`;
+
+// Convierte la transcripción con marcas "[MM:SS]"/"[H:MM:SS]" que devuelve el modelo en segmentos
+// con su segundo de inicio/fin — así cada párrafo se puede resaltar y, al tocarlo, saltar al punto
+// exacto del video/audio (igual que "pág. N" en un PDF, pero en segundos).
+function parseTimestampedTranscript(raw: string): { text: string; segments: { startSec: number; endSec: number; text: string }[] } {
+  const markerRe = /\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]/g;
+  const matches: { index: number; sec: number; markerLen: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = markerRe.exec(raw))) {
+    const a = parseInt(m[1], 10);
+    const b = parseInt(m[2], 10);
+    const c = m[3] !== undefined ? parseInt(m[3], 10) : null;
+    const sec = c !== null ? a * 3600 + b * 60 + c : a * 60 + b;
+    matches.push({ index: m.index, sec, markerLen: m[0].length });
+  }
+  if (matches.length === 0) {
+    const plain = raw.trim();
+    return { text: plain, segments: plain ? [{ startSec: 0, endSec: 0, text: plain }] : [] };
+  }
+  const segments: { startSec: number; endSec: number; text: string }[] = [];
+  for (let i = 0; i < matches.length; i++) {
+    const start = matches[i].index + matches[i].markerLen;
+    const end = i + 1 < matches.length ? matches[i + 1].index : raw.length;
+    const text = raw.slice(start, end).trim();
+    if (!text) continue;
+    segments.push({ startSec: matches[i].sec, endSec: i + 1 < matches.length ? matches[i + 1].sec : matches[i].sec, text });
+  }
+  const fullText = segments.map((s) => s.text).join("\n\n");
+  return { text: fullText, segments };
+}
+
 // Si la cuota de Gemini está agotada (afecta a la clave/proyecto entero, no a un modelo puntual),
 // probamos un modelo gratuito de respaldo en OpenRouter antes de rendirnos, para que Viernes
 // siga respondiendo. Sin OPENROUTER_API_KEY configurada (o si también falla), devuelve
@@ -1228,6 +1294,82 @@ app.post("/api/gemini/analyze-video", async (req, res) => {
   }
 });
 
+// 7b. Transcripción de un video/audio ya guardado en Drive (clases grabadas) — ver el bloque
+// "Transcripción de video/audio" más arriba para la explicación del flujo start/status.
+app.post("/api/gemini/transcript-start", async (req, res) => {
+  try {
+    const token = req.headers.authorization; // Bearer token de Google del usuario
+    if (!token) {
+      return res.status(401).json({ error: "Falta el token de autorización de Google." });
+    }
+    const { driveFileId } = req.body;
+    if (!driveFileId) {
+      return res.status(400).json({ error: "Falta driveFileId." });
+    }
+
+    sweepOldTranscriptJobs();
+    const jobId = crypto.randomUUID();
+    transcriptJobs.set(jobId, { status: "uploading", createdAt: Date.now() });
+    res.json({ jobId });
+
+    (async () => {
+      try {
+        const metaRes = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${driveFileId}?fields=name,mimeType,size`,
+          { headers: { Authorization: token } },
+        );
+        if (!metaRes.ok) throw new Error("No se pudo leer el archivo de Drive.");
+        const meta: any = await metaRes.json();
+
+        const mediaRes = await fetch(`https://www.googleapis.com/drive/v3/files/${driveFileId}?alt=media`, {
+          headers: { Authorization: token },
+        });
+        if (!mediaRes.ok) throw new Error("No se pudo descargar el archivo de Drive.");
+        const blob = await mediaRes.blob();
+
+        const ai = getGeminiClient();
+        let file = await ai.files.upload({
+          file: blob,
+          config: { mimeType: meta.mimeType, displayName: meta.name },
+        });
+        transcriptJobs.set(jobId, { status: "processing", createdAt: Date.now() });
+
+        const deadline = Date.now() + 15 * 60 * 1000;
+        while (file.state === "PROCESSING" && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 3000));
+          file = await ai.files.get({ name: file.name! });
+        }
+        if (file.state === "FAILED") throw new Error("Gemini no pudo procesar el archivo.");
+        if (file.state !== "ACTIVE") throw new Error("Se agotó el tiempo de espera procesando el archivo en Gemini.");
+
+        const response = await ai.models.generateContent({
+          model: "gemini-3.5-flash",
+          contents: [
+            { fileData: { fileUri: file.uri!, mimeType: file.mimeType || meta.mimeType } },
+            { text: TRANSCRIPTION_PROMPT },
+          ],
+        });
+        const parsed = parseTimestampedTranscript(response.text || "");
+        transcriptJobs.set(jobId, { status: "done", transcript: parsed, createdAt: Date.now() });
+      } catch (err: any) {
+        console.error("Error en pipeline de transcripción:", err);
+        transcriptJobs.set(jobId, { status: "error", error: friendlyErrorMessage(err), createdAt: Date.now() });
+      }
+    })();
+  } catch (error: any) {
+    console.error("Error in /api/gemini/transcript-start:", error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post("/api/gemini/transcript-status", (req, res) => {
+  const { jobId } = req.body;
+  const job = transcriptJobs.get(jobId);
+  if (!job) {
+    return res.status(404).json({ error: "Trabajo de transcripción no encontrado." });
+  }
+  res.json(job);
+});
 
 // 8. Google Drive / Docs / Sheets API proxies using the OAuth token of the user
 
