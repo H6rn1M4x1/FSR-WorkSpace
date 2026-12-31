@@ -228,10 +228,12 @@ const TABLES: Record<string, TableConfig> = {
       pinned_folder_id: item.pinnedFolderId ?? null,
       materia_name: item.materiaName ?? null,
       content: item.content ?? "",
+      google_doc_file_id: item.googleDocFileId ?? null,
     }),
     fromRow: (row) => {
       const out: Row = { id: row.id, materiaName: row.materia_name ?? "", content: row.content ?? "" };
       put(out, "pinnedFolderId", row.pinned_folder_id);
+      put(out, "googleDocFileId", row.google_doc_file_id);
       put(out, "updatedAt", row.updated_at);
       return out;
     },

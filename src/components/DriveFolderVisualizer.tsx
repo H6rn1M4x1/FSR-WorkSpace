@@ -74,9 +74,10 @@ import {
 import { normalizeMateriaName } from "./StudyMaterialBlock";
 import { PinnedStudyFolder, CompletedStudyFile, StudyMaterialHighlightFile, StudyMaterialSummaryDoc, StudyPlanTreeAnnotation } from "../types";
 import { ImageHighlightViewer } from "./ImageHighlightViewer";
-import { MateriaSummaryPanel, appendSummaryEntryHtml, removeSummaryEntryHtml } from "./MateriaSummaryPanel";
+import { MateriaSummaryPanel } from "./MateriaSummaryPanel";
 import { MediaTranscriptViewer, MediaTranscript } from "./MediaTranscriptViewer";
 import { convertOfficeFileToPdf, isOfficeMimeTypeConvertibleToPdf } from "../lib/driveOfficeConvert";
+import { createMateriaSummaryDoc, appendHighlightToDoc, seedDocWithLegacyHtml, exportDocAsPdfToFolder } from "../lib/googleDocsSummary";
 
 interface GoogleDriveFile {
   id: string;
@@ -199,35 +200,6 @@ async function uploadPdfToDrive(blob: Blob, accessToken: string, folderId: strin
     { method: "POST", headers: { Authorization: `Bearer ${accessToken}` }, body: form },
   );
   if (!response.ok) throw new Error("No se pudo guardar el diagrama en Drive.");
-}
-
-// Etiqueta "MM:SS" (u "H:MM:SS" pasada la hora) para una marca hecha sobre la transcripción de un
-// video/audio — ver MediaTranscriptViewer — análoga a "pág. N" para un PDF.
-function formatSecondsLabel(totalSeconds: number): string {
-  const s = Math.max(0, Math.round(totalSeconds));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
-  const ss = String(sec).padStart(2, "0");
-  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
-}
-
-// Busca, por nombre exacto dentro de una carpeta puntual, un archivo ya existente — así guardar el
-// PDF del Resumen dos veces actualiza el mismo archivo en vez de ir duplicándolo en Drive.
-async function findExistingDriveFileByName(name: string, folderId: string, accessToken: string): Promise<string | null> {
-  const escaped = name.replace(/'/g, "\\'");
-  const q = encodeURIComponent(`name='${escaped}' and '${folderId}' in parents and trashed=false`);
-  try {
-    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data.files?.[0]?.id ?? null;
-  } catch {
-    return null;
-  }
 }
 
 // Dibuja un bloque ```mermaid de la respuesta del profesor como un diagrama visual (esquemas,
@@ -1772,24 +1744,16 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
     () => (materiaKey ? summaryDocs.find((d) => d.id === materiaKey) || null : null),
     [summaryDocs, materiaKey],
   );
+  const summaryTargetFolderId = materiaContext?.pinnedFolderId || currentFolderId;
 
-  // Borrador local del documento de "Resumen" de la materia abierta ahora — separado de
-  // `summaryDocs` (la fuente ya persistida) para poder tipear sin mandar un guardado a Supabase en
-  // cada tecla (ver el autoguardado con debounce más abajo). Se resincroniza desde el documento
-  // persistido cada vez que cambia la materia abierta.
-  const [summaryDraftContent, setSummaryDraftContent] = useState("");
-  useEffect(() => {
-    setSummaryDraftContent(currentSummaryDoc?.content || "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [materiaKey]);
-
-  const persistSummaryContent = (nextContent: string) => {
+  const persistSummaryDoc = (googleDocFileId: string) => {
     if (!materiaKey || !materiaContext) return;
     const updated: StudyMaterialSummaryDoc = {
       id: materiaKey,
       pinnedFolderId: materiaContext.pinnedFolderId,
       materiaName: materiaContext.materiaName,
-      content: nextContent,
+      content: currentSummaryDoc?.content || "",
+      googleDocFileId,
       updatedAt: new Date().toISOString(),
     };
     saveItemToFirestore(userId, "study_material_summary_docs", updated).catch(() => {});
@@ -1804,20 +1768,39 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
     });
   };
 
-  // Autoguardado de lo que el usuario escribe a mano: espera a que deje de tipear 900ms antes de
-  // mandar el guardado (si no, sería un guardado por tecla). Los cambios por resaltado (abajo) son
-  // acciones puntuales, no tipeo continuo, así que esos se guardan al toque sin pasar por acá.
-  useEffect(() => {
-    if (!materiaKey) return;
-    if (summaryDraftContent === (currentSummaryDoc?.content || "")) return;
-    const timer = setTimeout(() => persistSummaryContent(summaryDraftContent), 900);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [summaryDraftContent, materiaKey]);
-
-  const handleSummaryContentChange = (html: string) => {
-    setSummaryDraftContent(html);
+  // El Resumen de cada materia es un Google Doc real (no un documento casero): se crea solo, la
+  // primera vez que hace falta, adentro de la misma carpeta de Drive de la materia. Si ya existía
+  // contenido del editor viejo (HTML, de antes de este cambio) se vuelca una sola vez como semilla
+  // de texto plano al pie del Doc recién creado, para no perderlo.
+  const [isCreatingSummaryDoc, setIsCreatingSummaryDoc] = useState(false);
+  const creatingSummaryDocRef = useRef<Promise<string> | null>(null);
+  const ensureSummaryGoogleDoc = async (): Promise<string | null> => {
+    if (currentSummaryDoc?.googleDocFileId) return currentSummaryDoc.googleDocFileId;
+    if (!accessToken || !materiaContext || !summaryTargetFolderId) return null;
+    if (creatingSummaryDocRef.current) return creatingSummaryDocRef.current;
+    const creation = (async () => {
+      const fileId = await createMateriaSummaryDoc(materiaContext.materiaName, summaryTargetFolderId, accessToken);
+      if (currentSummaryDoc?.content) {
+        await seedDocWithLegacyHtml(fileId, currentSummaryDoc.content, accessToken).catch(() => {});
+      }
+      persistSummaryDoc(fileId);
+      return fileId;
+    })();
+    creatingSummaryDocRef.current = creation;
+    setIsCreatingSummaryDoc(true);
+    try {
+      return await creation;
+    } finally {
+      setIsCreatingSummaryDoc(false);
+      creatingSummaryDocRef.current = null;
+    }
   };
+  useEffect(() => {
+    if (materiaKey && !currentSummaryDoc?.googleDocFileId) {
+      ensureSummaryGoogleDoc();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [materiaKey]);
 
   const handleAnnotationAdded = (ann: StudyPlanTreeAnnotation) => {
     if (!activeHighlightFileId || !selectedFile || !materiaContext) return;
@@ -1843,19 +1826,27 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
       }
       return [...prev, updatedRow];
     });
-    const locationLabel = ann.startSec != null ? formatSecondsLabel(ann.startSec) : `pág. ${ann.page}`;
-    const nextContent = appendSummaryEntryHtml(summaryDraftContent, {
-      annotationId: ann.id,
-      fileId: activeHighlightFileId,
-      fileName: selectedFile.name,
-      locationLabel,
-      color: ann.color,
-      text: ann.text || "",
+    if (!accessToken) return;
+    ensureSummaryGoogleDoc().then((docId) => {
+      if (!docId) return;
+      appendHighlightToDoc(
+        docId,
+        {
+          text: ann.text || "",
+          color: ann.color,
+          sourceFileId: activeHighlightFileId,
+          page: ann.startSec != null ? undefined : ann.page,
+        },
+        accessToken,
+      ).catch(() => {});
     });
-    setSummaryDraftContent(nextContent);
-    persistSummaryContent(nextContent);
   };
 
+  // A diferencia del editor casero anterior, sacar una marca del documento de origen ya NO la
+  // borra del Resumen: al ser ahora un Google Doc real y editable de forma independiente (desde
+  // el editor nativo, o incluso desde fuera de la app), no hay forma confiable de rastrear qué
+  // rango de texto le corresponde a cada marca para borrarlo con precisión. El usuario borra esa
+  // parte a mano en el Doc si quiere sacarla.
   const handleAnnotationRemoved = (id: string) => {
     if (!activeHighlightFileId) return;
     setHighlightFiles((prev) =>
@@ -1866,9 +1857,6 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
         return updated;
       }),
     );
-    const nextContent = removeSummaryEntryHtml(summaryDraftContent, id);
-    setSummaryDraftContent(nextContent);
-    persistSummaryContent(nextContent);
   };
 
   // La transcripción de un video/audio se genera una sola vez (la arma MediaTranscriptViewer) y
@@ -1908,78 +1896,14 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
     setSplitViewDismissed(false);
   }, [selectedFile?.id]);
 
-  const [focusAnnotationId, setFocusAnnotationId] = useState<string | null>(null);
-  const handleSummaryEntryClick = (fileId: string, annotationId: string) => {
-    if (fileId !== activeHighlightFileId) {
-      const match = files.find((f) => f.id === fileId);
-      if (!match) return;
-      setSelectedFile(match);
-    }
-    setFocusAnnotationId(annotationId);
-  };
-
   const [isSavingSummaryPdf, setIsSavingSummaryPdf] = useState(false);
   const handleSaveSummaryAsPdf = async () => {
-    if (!accessToken || !materiaContext || !summaryDraftContent || !currentFolderId) return;
+    const docId = currentSummaryDoc?.googleDocFileId;
+    if (!accessToken || !materiaContext || !docId || !summaryTargetFolderId) return;
     setIsSavingSummaryPdf(true);
     try {
-      const { jsPDF } = await import("jspdf");
-      const doc = new jsPDF({ unit: "pt", format: "a4" });
-      const pageWidth = doc.internal.pageSize.getWidth();
-      const pageHeight = doc.internal.pageSize.getHeight();
-      const margin = 48;
-      const maxWidth = pageWidth - margin * 2;
-      let y = margin;
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(18);
-      doc.setTextColor(0, 0, 0);
-      doc.text(`Resumen - ${materiaContext.materiaName}`, margin, y);
-      y += 28;
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(12);
-      doc.setTextColor(20, 20, 20);
-      const parsedDoc = new DOMParser().parseFromString(summaryDraftContent, "text/html");
-      const paragraphs = Array.from(parsedDoc.body.children)
-        .map((el) => el.textContent?.trim() || "")
-        .filter(Boolean);
-      for (const paragraph of paragraphs) {
-        const lines: string[] = doc.splitTextToSize(paragraph, maxWidth);
-        for (const line of lines) {
-          if (y > pageHeight - margin) {
-            doc.addPage();
-            y = margin;
-          }
-          doc.text(line, margin, y);
-          y += 16;
-        }
-        y += 8;
-      }
-
-      const blob = doc.output("blob");
-      const targetFolderId = materiaContext.pinnedFolderId || currentFolderId;
       const fileName = `Resumen - ${materiaContext.materiaName}.pdf`;
-      const existingId = await findExistingDriveFileByName(fileName, targetFolderId, accessToken);
-      if (existingId) {
-        const res = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=media`, {
-          method: "PATCH",
-          headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/pdf" },
-          body: blob,
-        });
-        if (!res.ok) throw new Error("No se pudo actualizar el PDF del resumen en Drive.");
-      } else {
-        const metadata = { name: fileName, parents: [targetFolderId] };
-        const form = new FormData();
-        form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
-        form.append("file", blob, fileName);
-        const res = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
-          method: "POST",
-          headers: { Authorization: `Bearer ${accessToken}` },
-          body: form,
-        });
-        if (!res.ok) throw new Error("No se pudo guardar el PDF del resumen en Drive.");
-      }
+      await exportDocAsPdfToFolder(docId, fileName, summaryTargetFolderId, accessToken);
       setSuccessMsg(`Resumen guardado como "${fileName}" en Drive.`);
     } catch (err: any) {
       setErrorMsg(err?.message || "No se pudo guardar el resumen como PDF.");
@@ -3984,7 +3908,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                         annotations={currentHighlightFile?.annotations || []}
                         onAnnotationAdded={handleAnnotationAdded}
                         onAnnotationRemoved={handleAnnotationRemoved}
-                        focusAnnotationId={focusAnnotationId}
+                        focusAnnotationId={null}
                       />
                     ) : selectedFile.mimeType.startsWith("video/") || selectedFile.mimeType.startsWith("audio/") ? (
                       <MediaTranscriptViewer
@@ -3998,7 +3922,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                         annotations={currentHighlightFile?.annotations || []}
                         onAnnotationAdded={handleAnnotationAdded}
                         onAnnotationRemoved={handleAnnotationRemoved}
-                        focusAnnotationId={focusAnnotationId}
+                        focusAnnotationId={null}
                       />
                     ) : activeHighlightFileId ? (
                       <PdfHighlightViewer
@@ -4010,7 +3934,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                         annotations={currentHighlightFile?.annotations || []}
                         onAnnotationAdded={handleAnnotationAdded}
                         onAnnotationRemoved={handleAnnotationRemoved}
-                        focusAnnotationId={focusAnnotationId}
+                        focusAnnotationId={null}
                       />
                     ) : null}
                   </div>
@@ -4019,10 +3943,9 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                   <MateriaSummaryPanel
                     darkMode={darkMode}
                     materiaName={materiaContext.materiaName}
-                    content={summaryDraftContent}
-                    onContentChange={handleSummaryContentChange}
+                    googleDocFileId={currentSummaryDoc?.googleDocFileId || null}
+                    isCreatingDoc={isCreatingSummaryDoc}
                     entryCount={summaryEntryCount}
-                    onEntryClick={handleSummaryEntryClick}
                     onSaveAsPdf={handleSaveSummaryAsPdf}
                     isSavingPdf={isSavingSummaryPdf}
                   />
