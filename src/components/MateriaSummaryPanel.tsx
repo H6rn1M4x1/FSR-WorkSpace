@@ -107,8 +107,9 @@ export function MateriaSummaryPanel({
         </button>
       </div>
 
-      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-2 py-2" onClickCapture={handleClickCapture}>
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto" onClickCapture={handleClickCapture}>
         <RichTextEditor
+          flush
           value={content}
           onChange={onContentChange}
           placeholder="Escribí lo que quieras, o resaltá/subrayá el documento de la izquierda para que se vaya agregando acá…"
