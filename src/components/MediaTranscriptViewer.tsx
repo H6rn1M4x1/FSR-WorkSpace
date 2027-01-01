@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Loader2, AlertCircle, Highlighter, FileText } from "lucide-react";
 import { StudyPlanTreeAnnotation } from "../types";
 import { GeminiService } from "../lib/gemini";
@@ -310,31 +311,38 @@ export function MediaTranscriptViewer({
           </div>
         )}
       </div>
-      {confirmDelete && (
-        <div
-          className="fixed z-[9999] flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl shadow-2xl border bg-black border-zinc-700 text-white text-xs font-semibold"
-          style={{ left: confirmDelete.x, top: confirmDelete.y }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              onAnnotationRemoved(confirmDelete.id);
-              setConfirmDelete(null);
-            }}
-            className="text-red-400 hover:text-red-300 cursor-pointer"
+      {confirmDelete &&
+        createPortal(
+          // Portal directo a document.body: esta app envuelve casi todo en motion.div que animan
+          // `y` (Framer Motion), y eso les deja un `transform` puesto incluso ya terminada la
+          // animación — lo que convierte a ese ancestro en el "contenedor" de cualquier
+          // `position: fixed` de adentro, en vez de la ventana. Sin el portal este cartelito
+          // terminaba dibujándose en un lugar incorrecto de la pantalla.
+          <div
+            className="fixed z-[9999] flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl shadow-2xl border bg-black border-zinc-700 text-white text-xs font-semibold"
+            style={{ left: confirmDelete.x, top: confirmDelete.y }}
+            onClick={(e) => e.stopPropagation()}
           >
-            Eliminar marca
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfirmDelete(null)}
-            className="text-zinc-400 hover:text-zinc-300 cursor-pointer pl-1.5 border-l border-zinc-700"
-          >
-            Cancelar
-          </button>
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={() => {
+                onAnnotationRemoved(confirmDelete.id);
+                setConfirmDelete(null);
+              }}
+              className="text-red-400 hover:text-red-300 cursor-pointer"
+            >
+              Eliminar marca
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(null)}
+              className="text-zinc-400 hover:text-zinc-300 cursor-pointer pl-1.5 border-l border-zinc-700"
+            >
+              Cancelar
+            </button>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
