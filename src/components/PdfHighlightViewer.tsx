@@ -285,30 +285,39 @@ function AnnotationMarks({
   onJump?: (ann: StudyPlanTreeAnnotation) => void;
   onRemove?: (id: string) => void;
 }) {
-  // Un clic solo (confirmado recién a los 250ms, para distinguirlo del primer clic de un doble
-  // clic) lleva al Resumen de la derecha a esa marca — ya NO borra, que era muy fácil de disparar
-  // sin querer. Doble clic muestra un cartelito con la opción de borrar, para que borrar sea un
-  // paso deliberado.
+  // Un clic solo (confirmado recién a los DOUBLE_CLICK_MS ms, para distinguirlo del primer clic de
+  // un doble clic) lleva al Resumen de la derecha a esa marca — ya NO borra, que era muy fácil de
+  // disparar sin querer. Doble clic muestra un cartelito con la opción de borrar, para que borrar
+  // sea un paso deliberado.
+  //
+  // El doble clic se detecta a mano (no con el evento nativo `ondblclick`) porque una sola marca
+  // puede dibujarse en varios rects —un <div> por renglón de PDF, si el texto seleccionado ocupaba
+  // más de una línea— y el navegador solo dispara `dblclick` si los 2 clics cayeron en el MISMO
+  // elemento: si una marca de 2 líneas recibe un clic en el renglón de arriba y el segundo en el de
+  // abajo, nunca se dispararía. Acá se compara el id de la marca (no el rect puntual) y el tiempo
+  // entre ambos clics, así da igual en qué rect de la marca haya caído cada uno.
+  const DOUBLE_CLICK_MS = 300;
   const clickTimer = useRef<number | null>(null);
+  const lastClick = useRef<{ id: string; time: number } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{ id: string; x: number; y: number } | null>(null);
 
-  const handleSingleClick = (ann: StudyPlanTreeAnnotation) => {
-    if (clickTimer.current) {
-      window.clearTimeout(clickTimer.current);
-      clickTimer.current = null;
+  const handleMarkClick = (ann: StudyPlanTreeAnnotation, e: React.MouseEvent) => {
+    const now = Date.now();
+    const prev = lastClick.current;
+    lastClick.current = { id: ann.id, time: now };
+    if (prev && prev.id === ann.id && now - prev.time < DOUBLE_CLICK_MS) {
+      if (clickTimer.current) {
+        window.clearTimeout(clickTimer.current);
+        clickTimer.current = null;
+      }
+      lastClick.current = null;
+      setConfirmDelete({ id: ann.id, x: e.clientX, y: e.clientY });
       return;
     }
     clickTimer.current = window.setTimeout(() => {
       clickTimer.current = null;
       onJump?.(ann);
-    }, 250);
-  };
-  const handleDoubleClick = (ann: StudyPlanTreeAnnotation, e: React.MouseEvent) => {
-    if (clickTimer.current) {
-      window.clearTimeout(clickTimer.current);
-      clickTimer.current = null;
-    }
-    setConfirmDelete({ id: ann.id, x: e.clientX, y: e.clientY });
+    }, DOUBLE_CLICK_MS);
   };
 
   return (
@@ -319,8 +328,7 @@ function AnnotationMarks({
           const h = (style.height as number) || 0;
           const common: React.CSSProperties = removable ? { cursor: "pointer" } : { pointerEvents: "none" };
           const key = `${ann.id}-${i}`;
-          const handleClick = removable ? () => handleSingleClick(ann) : undefined;
-          const handleDblClick = removable ? (e: React.MouseEvent) => handleDoubleClick(ann, e) : undefined;
+          const handleClick = removable ? (e: React.MouseEvent) => handleMarkClick(ann, e) : undefined;
           const title = removable ? "Clic: ir al Resumen · Doble clic: eliminar" : undefined;
           if (ann.type === "highlight") {
             return (
@@ -330,7 +338,6 @@ function AnnotationMarks({
                 data-mark-type={ann.type}
                 title={title}
                 onClick={handleClick}
-                onDoubleClick={handleDblClick}
                 className="absolute rounded-sm"
                 style={{ ...style, ...common, backgroundColor: ann.color, opacity: 0.38 }}
               />
@@ -350,7 +357,6 @@ function AnnotationMarks({
                 data-mark-type={ann.type}
                 title={title}
                 onClick={handleClick}
-                onDoubleClick={handleDblClick}
                 className="absolute"
                 style={{
                   ...common,
@@ -375,7 +381,6 @@ function AnnotationMarks({
               data-mark-type={ann.type}
               title={title}
               onClick={handleClick}
-              onDoubleClick={handleDblClick}
               className="absolute"
               style={{
                 ...common,
