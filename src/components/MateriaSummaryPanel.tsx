@@ -35,6 +35,18 @@ export function MateriaSummaryPanel({
     darkMode ? "text-zinc-300 hover:bg-zinc-700" : "text-zinc-600 hover:bg-zinc-200"
   }`;
 
+  // Google no tiene ningún parámetro de URL para que el editor arranque en un zoom puntual, ni el
+  // iframe (de otro sitio) deja inyectarle CSS para ocultarle solo las reglas — así que se escala
+  // el iframe ENTERO (texto, menú, reglas, todo) a `DOC_ZOOM` y se lo recorta con un contenedor más
+  // chico, desplazándolo hacia arriba/izquierda lo suficiente como para tapar esa franja y que se
+  // vea directo la hoja. `DOC_CHROME_TOP_PX`/`DOC_CHROME_LEFT_PX` son una estimación del alto/ancho
+  // de esa franja (título + menú + barra de herramientas + regla) al 100% nativo de Google — no algo
+  // medido en esta sesión, así que puede necesitar un ajuste fino después de verlo en vivo.
+  const DOC_ZOOM = 0.75;
+  const DOC_CHROME_TOP_PX = 130;
+  const DOC_CHROME_LEFT_PX = 22;
+  const DOC_SIZE_BUFFER_PX = 40; // margen de sobra para no dejar un huequito si la estimación se queda corta
+
   return (
     <div className="w-full h-full flex flex-col min-h-0">
       <div
@@ -72,15 +84,24 @@ export function MateriaSummaryPanel({
         </div>
       </div>
 
-      <div className="flex-1 min-h-0">
+      <div className="flex-1 min-h-0 relative overflow-hidden">
         {googleDocFileId ? (
           <iframe
             key={`${googleDocFileId}-${jumpSeq || 0}`}
             src={`https://docs.google.com/document/d/${googleDocFileId}/edit?chrome=false&embedded=true${
               jumpHeadingId ? `#heading=${jumpHeadingId}` : ""
             }`}
-            className="w-full h-full border-none"
             title={`Resumen — ${materiaName}`}
+            style={{
+              position: "absolute",
+              border: "none",
+              top: -(DOC_CHROME_TOP_PX * DOC_ZOOM),
+              left: -(DOC_CHROME_LEFT_PX * DOC_ZOOM),
+              width: `calc(${100 / DOC_ZOOM}% + ${DOC_CHROME_LEFT_PX + DOC_SIZE_BUFFER_PX}px)`,
+              height: `calc(${100 / DOC_ZOOM}% + ${DOC_CHROME_TOP_PX + DOC_SIZE_BUFFER_PX}px)`,
+              transformOrigin: "top left",
+              transform: `scale(${DOC_ZOOM})`,
+            }}
           />
         ) : (
           <div className={`w-full h-full flex flex-col items-center justify-center gap-2 text-center px-4 ${darkMode ? "text-zinc-500" : "text-zinc-400"}`}>
