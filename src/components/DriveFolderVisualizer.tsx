@@ -1933,6 +1933,24 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
     setSummaryPanelHidden(false);
   }, [materiaKey]);
 
+  // Alto real (medido, no estimado) de TODO lo que hay arriba de la página del visor de la
+  // izquierda — la franja "Resaltado automático" de acá abajo, más las herramientas propias del
+  // visor que esté montado (PdfHighlightViewer/ImageHighlightViewer/MediaTranscriptViewer, que
+  // reportan su propio alto por `onChromeHeightChange`) — para que MateriaSummaryPanel pueda hacer
+  // que la hoja del Doc arranque a esa misma altura.
+  const splitTopBarRef = useRef<HTMLDivElement>(null);
+  const [splitTopBarH, setSplitTopBarH] = useState(0);
+  const [splitViewerChromeH, setSplitViewerChromeH] = useState(0);
+  useEffect(() => {
+    if (!splitTopBarRef.current) return;
+    const el = splitTopBarRef.current;
+    const report = () => setSplitTopBarH(el.offsetHeight);
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const [isSavingSummaryPdf, setIsSavingSummaryPdf] = useState(false);
   const handleSaveSummaryAsPdf = async () => {
     const docId = currentSummaryDoc?.googleDocFileId;
@@ -3906,7 +3924,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
               !splitViewDismissed ? (
               <div className="flex-1 flex flex-col md:flex-row min-h-0">
                 <div className="flex-1 min-w-0 min-h-0 flex flex-col border-b md:border-b-0 md:border-r border-zinc-200 dark:border-zinc-800/60">
-                  <div className="shrink-0 flex items-center gap-1.5 px-3.5 py-2 text-[10px] font-bold bg-primary/10 text-primary">
+                  <div ref={splitTopBarRef} className="shrink-0 flex items-center gap-1.5 px-3.5 py-2 text-[10px] font-bold bg-primary/10 text-primary">
                     <Sparkles className="w-3 h-3 shrink-0" />
                     <span className="truncate">Resaltado automático — {materiaContext.materiaName}</span>
                     <div className="ml-auto flex items-center gap-3 shrink-0">
@@ -3948,6 +3966,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                         onAnnotationRemoved={handleAnnotationRemoved}
                         onAnnotationJump={handleAnnotationJump}
                         focusAnnotationId={null}
+                        onChromeHeightChange={setSplitViewerChromeH}
                       />
                     ) : selectedFile.mimeType.startsWith("video/") || selectedFile.mimeType.startsWith("audio/") ? (
                       <MediaTranscriptViewer
@@ -3963,6 +3982,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                         onAnnotationRemoved={handleAnnotationRemoved}
                         onAnnotationJump={handleAnnotationJump}
                         focusAnnotationId={null}
+                        onChromeHeightChange={setSplitViewerChromeH}
                       />
                     ) : activeHighlightFileId ? (
                       <PdfHighlightViewer
@@ -3976,6 +3996,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                         onAnnotationRemoved={handleAnnotationRemoved}
                         onAnnotationJump={handleAnnotationJump}
                         focusAnnotationId={null}
+                        onChromeHeightChange={setSplitViewerChromeH}
                       />
                     ) : null}
                   </div>
@@ -3992,6 +4013,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                       isSavingPdf={isSavingSummaryPdf}
                       jumpHeadingId={docJumpHeadingId}
                       jumpSeq={docJumpSeq}
+                      leftChromeHeightPx={splitTopBarH + splitViewerChromeH}
                     />
                   </div>
                 )}
