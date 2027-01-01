@@ -66,12 +66,21 @@ export async function appendHighlightToDoc(
   accessToken: string,
 ): Promise<{ headingId?: string }> {
   const current = await driveFetch(
-    `https://docs.googleapis.com/v1/documents/${docId}?fields=body(content(endIndex))`,
+    `https://docs.googleapis.com/v1/documents/${docId}?fields=body(content(startIndex,endIndex))`,
     accessToken,
   );
   const content = current.body?.content || [];
-  const lastEndIndex = content.length ? content[content.length - 1].endIndex : 1;
-  const startIndex = Math.max(1, lastEndIndex - 1);
+  const last = content.length ? content[content.length - 1] : null;
+  const lastEndIndex = last ? last.endIndex : 1;
+  // Si el usuario editó el Doc a mano y dejó texto propio en el último párrafo (sin un Enter
+  // después), insertar nuestra marca ahí mismo la mezclaría en ESE mismo párrafo — y como más
+  // abajo el rango de `updateParagraphStyle` tiene que cubrir un párrafo completo, terminaría
+  // pisando también el texto del usuario (o, si el rango queda inválido, Google rechaza el
+  // batchUpdate ENTERO, insertText incluido, que es justo el bug: "no se agrega automáticamente").
+  // Por eso, si el último párrafo no está vacío, se antepone un salto de línea propio para cerrarlo
+  // y que la marca nueva arranque siempre en un párrafo propio, sin tocar lo que el usuario escribió.
+  const lastIsEmpty = !last || last.endIndex - last.startIndex <= 1;
+  const startIndex = lastIsEmpty ? Math.max(1, lastEndIndex - 1) : lastEndIndex;
   // Una sola marca puede venir con saltos de línea adentro (p. ej. si en el PDF el texto
   // seleccionado ocupaba más de un renglón, `Selection.toString()` del navegador separa cada
   // renglón con un "\n") — acá se aplanan a un espacio para que la marca quede como un único
@@ -84,7 +93,12 @@ export async function appendHighlightToDoc(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       requests: [
-        { insertText: { endOfSegmentLocation: { segmentId: "" }, text: `${text}\n` } },
+        {
+          insertText: {
+            endOfSegmentLocation: { segmentId: "" },
+            text: `${lastIsEmpty ? "" : "\n"}${text}\n`,
+          },
+        },
         {
           updateParagraphStyle: {
             range: { startIndex, endIndex: endIndex + 1 },

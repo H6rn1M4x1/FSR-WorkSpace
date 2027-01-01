@@ -1726,66 +1726,18 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
     [highlightFiles, activeHighlightFileId],
   );
 
-  // Todos los archivos ya resaltados de la materia abierta ahora (puede ser más de uno) — la base
-  // tanto del contador del encabezado como de la franja de marcas cliqueables del Resumen.
-  const materiaHighlightFiles = useMemo(() => {
-    if (!materiaContext) return [];
-    return highlightFiles.filter((f) =>
-      materiaContext.pinnedFolderId
-        ? f.pinnedFolderId === materiaContext.pinnedFolderId
-        : f.materiaName === materiaContext.materiaName && !f.pinnedFolderId,
-    );
-  }, [highlightFiles, materiaContext]);
-
   // Cuántas marcas tiene la materia abierta ahora en total (todos sus archivos ya resaltados) —
   // solo para el contador del encabezado del panel; el contenido real vive en `summaryDocs`.
-  const summaryEntryCount = useMemo(
-    () => materiaHighlightFiles.reduce((sum, f) => sum + f.annotations.length, 0),
-    [materiaHighlightFiles],
-  );
-
-  // Una marca por cada resaltado de cualquiera de los archivos de la materia, en el mismo orden en
-  // que quedaron insertadas en el Google Doc del Resumen — como `appendHighlightToDoc` siempre
-  // inserta al final del documento, ese orden es el de creación, y el id de cada marca (armado como
-  // `ann_<Date.now()>_<random>`, ver PdfHighlightViewer/ImageHighlightViewer/MediaTranscriptViewer)
-  // ordena igual por string que por tiempo real (siempre son 13 dígitos hasta el año 2286), así que
-  // alcanza con ordenar por id sin agregar un campo de fecha nuevo. `driveFileId` es el archivo
-  // ORIGINAL de Drive (para Word/PowerPoint, el .docx/.pptx, no el PDF convertido) — el mismo que
-  // espera `selectedFile` — mientras que `fileId` es el id "efectivo" que usa `activeHighlightFileId`
-  // (ver arriba), para saber si la marca es del archivo ya abierto o hay que cambiar de archivo.
-  const summaryMarkers = useMemo(() => {
-    const list: { annotationId: string; fileId: string; driveFileId: string; fileName: string; text?: string }[] = [];
-    for (const f of materiaHighlightFiles) {
-      for (const ann of f.annotations) {
-        list.push({
-          annotationId: ann.id,
-          fileId: f.id,
-          driveFileId: f.sourceFileId || f.fileId,
-          fileName: f.fileName,
-          text: ann.text,
-        });
-      }
-    }
-    list.sort((a, b) => (a.annotationId < b.annotationId ? -1 : a.annotationId > b.annotationId ? 1 : 0));
-    return list;
-  }, [materiaHighlightFiles]);
-
-  // Id + "sello" de la marca a la que hay que llevar al visor de la izquierda ahora (clic en un
-  // punto de la franja del Resumen) — el sello cambia en cada pedido para que, aunque se pida ir
-  // dos veces seguidas a la misma marca, el visor igual vuelva a hacer scroll/seek hasta ella.
-  const [focusMark, setFocusMark] = useState<{ id: string; seq: number } | null>(null);
-
-  const handleSummaryMarkerClick = (marker: { annotationId: string; fileId: string; driveFileId: string; fileName: string }) => {
-    if (marker.fileId !== activeHighlightFileId) {
-      const targetFile = files.find((f) => f.id === marker.driveFileId);
-      if (!targetFile) {
-        setErrorMsg("No se encontró el archivo de origen de esa marca en esta carpeta.");
-        return;
-      }
-      setSelectedFile(targetFile);
-    }
-    setFocusMark({ id: marker.annotationId, seq: Date.now() });
-  };
+  const summaryEntryCount = useMemo(() => {
+    if (!materiaContext) return 0;
+    return highlightFiles
+      .filter((f) =>
+        materiaContext.pinnedFolderId
+          ? f.pinnedFolderId === materiaContext.pinnedFolderId
+          : f.materiaName === materiaContext.materiaName && !f.pinnedFolderId,
+      )
+      .reduce((sum, f) => sum + f.annotations.length, 0);
+  }, [highlightFiles, materiaContext]);
 
   const materiaKey = materiaContext ? materiaContext.pinnedFolderId || materiaContext.materiaName : null;
   const currentSummaryDoc = useMemo(
@@ -1897,7 +1849,9 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
             }),
           );
         })
-        .catch(() => {});
+        .catch(() =>
+          setErrorMsg("Se guardó la marca, pero no se pudo agregar al Resumen. Probá resaltar de nuevo."),
+        );
     });
   };
 
@@ -3993,7 +3947,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                         onAnnotationAdded={handleAnnotationAdded}
                         onAnnotationRemoved={handleAnnotationRemoved}
                         onAnnotationJump={handleAnnotationJump}
-                        focusAnnotationId={focusMark?.id ?? null}
+                        focusAnnotationId={null}
                       />
                     ) : selectedFile.mimeType.startsWith("video/") || selectedFile.mimeType.startsWith("audio/") ? (
                       <MediaTranscriptViewer
@@ -4008,7 +3962,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                         onAnnotationAdded={handleAnnotationAdded}
                         onAnnotationRemoved={handleAnnotationRemoved}
                         onAnnotationJump={handleAnnotationJump}
-                        focusAnnotationId={focusMark?.id ?? null}
+                        focusAnnotationId={null}
                       />
                     ) : activeHighlightFileId ? (
                       <PdfHighlightViewer
@@ -4021,7 +3975,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                         onAnnotationAdded={handleAnnotationAdded}
                         onAnnotationRemoved={handleAnnotationRemoved}
                         onAnnotationJump={handleAnnotationJump}
-                        focusAnnotationId={focusMark?.id ?? null}
+                        focusAnnotationId={null}
                       />
                     ) : null}
                   </div>
@@ -4038,9 +3992,6 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                       isSavingPdf={isSavingSummaryPdf}
                       jumpHeadingId={docJumpHeadingId}
                       jumpSeq={docJumpSeq}
-                      markers={summaryMarkers}
-                      activeMarkerId={focusMark?.id ?? null}
-                      onMarkerClick={handleSummaryMarkerClick}
                     />
                   </div>
                 )}
