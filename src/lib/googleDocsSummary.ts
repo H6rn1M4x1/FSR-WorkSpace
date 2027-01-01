@@ -72,7 +72,11 @@ export async function appendHighlightToDoc(
   const content = current.body?.content || [];
   const lastEndIndex = content.length ? content[content.length - 1].endIndex : 1;
   const startIndex = Math.max(1, lastEndIndex - 1);
-  const text = (entry.text || "(imagen/diagrama sin texto)").trim();
+  // Una sola marca puede venir con saltos de línea adentro (p. ej. si en el PDF el texto
+  // seleccionado ocupaba más de un renglón, `Selection.toString()` del navegador separa cada
+  // renglón con un "\n") — acá se aplanan a un espacio para que la marca quede como un único
+  // párrafo continuo en el Resumen, en vez de partirse en varios con un salto entre medio.
+  const text = (entry.text || "(imagen/diagrama sin texto)").replace(/\s*\n+\s*/g, " ").trim();
   const endIndex = startIndex + text.length;
 
   await driveFetch(`https://docs.googleapis.com/v1/documents/${docId}:batchUpdate`, accessToken, {
