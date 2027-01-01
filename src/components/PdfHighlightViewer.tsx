@@ -275,14 +275,42 @@ function AnnotationMarks({
   containerWidth,
   containerHeight,
   removable,
+  onJump,
   onRemove,
 }: {
   annotations: StudyPlanTreeAnnotation[];
   containerWidth: number;
   containerHeight: number;
   removable?: boolean;
+  onJump?: (ann: StudyPlanTreeAnnotation) => void;
   onRemove?: (id: string) => void;
 }) {
+  // Un clic solo (confirmado recién a los 250ms, para distinguirlo del primer clic de un doble
+  // clic) lleva al Resumen de la derecha a esa marca — ya NO borra, que era muy fácil de disparar
+  // sin querer. Doble clic muestra un cartelito con la opción de borrar, para que borrar sea un
+  // paso deliberado.
+  const clickTimer = useRef<number | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; x: number; y: number } | null>(null);
+
+  const handleSingleClick = (ann: StudyPlanTreeAnnotation) => {
+    if (clickTimer.current) {
+      window.clearTimeout(clickTimer.current);
+      clickTimer.current = null;
+      return;
+    }
+    clickTimer.current = window.setTimeout(() => {
+      clickTimer.current = null;
+      onJump?.(ann);
+    }, 250);
+  };
+  const handleDoubleClick = (ann: StudyPlanTreeAnnotation, e: React.MouseEvent) => {
+    if (clickTimer.current) {
+      window.clearTimeout(clickTimer.current);
+      clickTimer.current = null;
+    }
+    setConfirmDelete({ id: ann.id, x: e.clientX, y: e.clientY });
+  };
+
   return (
     <>
       {annotations.map((ann) =>
@@ -291,15 +319,18 @@ function AnnotationMarks({
           const h = (style.height as number) || 0;
           const common: React.CSSProperties = removable ? { cursor: "pointer" } : { pointerEvents: "none" };
           const key = `${ann.id}-${i}`;
-          const handleClick = removable ? () => onRemove?.(ann.id) : undefined;
+          const handleClick = removable ? () => handleSingleClick(ann) : undefined;
+          const handleDblClick = removable ? (e: React.MouseEvent) => handleDoubleClick(ann, e) : undefined;
+          const title = removable ? "Clic: ir al Resumen · Doble clic: eliminar" : undefined;
           if (ann.type === "highlight") {
             return (
               <div
                 key={key}
                 data-mark-id={ann.id}
                 data-mark-type={ann.type}
-                title={removable ? "Clic para quitar esta marca" : undefined}
+                title={title}
                 onClick={handleClick}
+                onDoubleClick={handleDblClick}
                 className="absolute rounded-sm"
                 style={{ ...style, ...common, backgroundColor: ann.color, opacity: 0.38 }}
               />
@@ -317,8 +348,9 @@ function AnnotationMarks({
                 key={key}
                 data-mark-id={ann.id}
                 data-mark-type={ann.type}
-                title={removable ? "Clic para quitar esta marca" : undefined}
+                title={title}
                 onClick={handleClick}
+                onDoubleClick={handleDblClick}
                 className="absolute"
                 style={{
                   ...common,
@@ -341,8 +373,9 @@ function AnnotationMarks({
               key={key}
               data-mark-id={ann.id}
               data-mark-type={ann.type}
-              title={removable ? "Clic para quitar esta marca" : undefined}
+              title={title}
               onClick={handleClick}
+              onDoubleClick={handleDblClick}
               className="absolute"
               style={{
                 ...common,
@@ -355,6 +388,31 @@ function AnnotationMarks({
             />
           );
         }),
+      )}
+      {confirmDelete && (
+        <div
+          className="fixed z-[9999] flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl shadow-2xl border bg-black border-zinc-700 text-white text-xs font-semibold"
+          style={{ left: confirmDelete.x, top: confirmDelete.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              onRemove?.(confirmDelete.id);
+              setConfirmDelete(null);
+            }}
+            className="text-red-400 hover:text-red-300 cursor-pointer"
+          >
+            Eliminar marca
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirmDelete(null)}
+            className="text-zinc-400 hover:text-zinc-300 cursor-pointer pl-1.5 border-l border-zinc-700"
+          >
+            Cancelar
+          </button>
+        </div>
       )}
     </>
   );
@@ -372,6 +430,7 @@ export function PdfHighlightViewer({
   onLocateStatusChange,
   onAnnotationAdded,
   onAnnotationRemoved,
+  onAnnotationJump,
   focusAnnotationId,
 }: {
   fileId: string;
@@ -396,6 +455,9 @@ export function PdfHighlightViewer({
   // `addPendingAnnotation`/`removePendingAnnotation`).
   onAnnotationAdded?: (annotation: StudyPlanTreeAnnotation) => void;
   onAnnotationRemoved?: (id: string) => void;
+  // Clic simple (no doble) sobre una marca ya existente: en vez de borrarla, pide llevar el panel
+  // de Resumen de la derecha a su párrafo correspondiente (ver DriveFolderVisualizer).
+  onAnnotationJump?: (annotation: StudyPlanTreeAnnotation) => void;
   // Id de una marca YA conocida (propia o de `annotations`) a la que saltar directo — a diferencia
   // de `locateQuote` no hace falta buscarla de nuevo en el texto: ya se sabe su página exacta, así
   // que solo cambia de página y centra esa marca en pantalla (ver el panel de Resumen, que conoce
@@ -937,6 +999,7 @@ export function PdfHighlightViewer({
               containerWidth={canvasSize.width}
               containerHeight={canvasSize.height}
               removable={canAnnotate}
+              onJump={onAnnotationJump}
               onRemove={removePendingAnnotation}
             />
           </div>

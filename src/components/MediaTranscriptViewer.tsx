@@ -44,6 +44,7 @@ export function MediaTranscriptViewer({
   annotations,
   onAnnotationAdded,
   onAnnotationRemoved,
+  onAnnotationJump,
   focusAnnotationId,
 }: {
   fileId: string;
@@ -55,11 +56,18 @@ export function MediaTranscriptViewer({
   annotations: StudyPlanTreeAnnotation[];
   onAnnotationAdded: (annotation: StudyPlanTreeAnnotation) => void;
   onAnnotationRemoved: (id: string) => void;
+  // Clic simple (no doble) sobre una marca ya existente: en vez de borrarla, pide llevar el panel
+  // de Resumen de la derecha a su párrafo correspondiente (ver DriveFolderVisualizer).
+  onAnnotationJump?: (annotation: StudyPlanTreeAnnotation) => void;
   focusAnnotationId?: string | null;
 }) {
   const [jobStatus, setJobStatus] = useState<JobStatus>(cachedTranscript ? "done" : "idle");
   const [jobError, setJobError] = useState<string | null>(null);
   const [activeColor, setActiveColor] = useState(COLOR_PALETTE[0].value);
+  // Clic solo (confirmado a los 250ms, para distinguirlo del primer clic de un doble clic) salta
+  // al Resumen; doble clic muestra la opción de eliminar, para que borrar sea un paso deliberado.
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; x: number; y: number } | null>(null);
+  const clickTimerRef = useRef<number | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -187,10 +195,26 @@ export function MediaTranscriptViewer({
         <mark
           key={r.ann.id}
           data-mark-id={r.ann.id}
-          title="Clic para quitar esta marca"
+          title="Clic: ir al Resumen · Doble clic: eliminar"
           onClick={(e) => {
             e.stopPropagation();
-            onAnnotationRemoved(r.ann.id);
+            if (clickTimerRef.current) {
+              window.clearTimeout(clickTimerRef.current);
+              clickTimerRef.current = null;
+              return;
+            }
+            clickTimerRef.current = window.setTimeout(() => {
+              clickTimerRef.current = null;
+              onAnnotationJump?.(r.ann);
+            }, 250);
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            if (clickTimerRef.current) {
+              window.clearTimeout(clickTimerRef.current);
+              clickTimerRef.current = null;
+            }
+            setConfirmDelete({ id: r.ann.id, x: e.clientX, y: e.clientY });
           }}
           style={{ backgroundColor: r.ann.color }}
           className="rounded-sm px-0.5 cursor-pointer text-zinc-900"
@@ -286,6 +310,31 @@ export function MediaTranscriptViewer({
           </div>
         )}
       </div>
+      {confirmDelete && (
+        <div
+          className="fixed z-[9999] flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl shadow-2xl border bg-black border-zinc-700 text-white text-xs font-semibold"
+          style={{ left: confirmDelete.x, top: confirmDelete.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              onAnnotationRemoved(confirmDelete.id);
+              setConfirmDelete(null);
+            }}
+            className="text-red-400 hover:text-red-300 cursor-pointer"
+          >
+            Eliminar marca
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirmDelete(null)}
+            className="text-zinc-400 hover:text-zinc-300 cursor-pointer pl-1.5 border-l border-zinc-700"
+          >
+            Cancelar
+          </button>
+        </div>
+      )}
     </div>
   );
 }
