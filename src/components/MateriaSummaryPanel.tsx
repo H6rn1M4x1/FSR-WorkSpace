@@ -1,16 +1,6 @@
 import React from "react";
 import { ExternalLink, FileDown, Loader2 } from "lucide-react";
 
-// Una marca del documento de origen, para el punto clickeable de la franja lateral (ver
-// `markers` más abajo) — alcanza con lo necesario para mostrar de qué archivo/texto es y para que
-// DriveFolderVisualizer sepa a qué archivo + marca saltar al lado izquierdo.
-export interface ResumenMarker {
-  annotationId: string;
-  fileId: string;
-  fileName: string;
-  text?: string;
-}
-
 // El "Resumen" de cada materia es un Google Doc real, no un documento casero: se crea solo la
 // primera vez que hace falta (ver ensureSummaryGoogleDoc en DriveFolderVisualizer.tsx) adentro de
 // la misma carpeta de Drive de la materia, y acá se embebe con el editor nativo de Google — se
@@ -26,9 +16,6 @@ export function MateriaSummaryPanel({
   isSavingPdf,
   jumpHeadingId,
   jumpSeq,
-  markers,
-  activeMarkerId,
-  onMarkerClick,
 }: {
   darkMode: boolean;
   materiaName: string;
@@ -43,14 +30,6 @@ export function MateriaSummaryPanel({
   // el `key` de abajo).
   jumpHeadingId?: string | null;
   jumpSeq?: number;
-  // Franja de puntitos a la izquierda del Doc — uno por cada marca de la materia (de cualquiera
-  // de sus archivos), en el mismo orden en que aparecen en el documento. Cubre la otra dirección
-  // de navegación (desde el Resumen hacia el archivo de origen): el iframe de Google Docs es de
-  // otro sitio, así que no hay forma de interceptar un clic ahí adentro para mandar al usuario de
-  // vuelta; esta franja vive en nuestro propio DOM y sí puede.
-  markers?: ResumenMarker[];
-  activeMarkerId?: string | null;
-  onMarkerClick?: (marker: ResumenMarker) => void;
 }) {
   const btnClass = `p-1.5 rounded-full transition-all cursor-pointer ${
     darkMode ? "text-zinc-300 hover:bg-zinc-700" : "text-zinc-600 hover:bg-zinc-200"
@@ -93,50 +72,24 @@ export function MateriaSummaryPanel({
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 flex">
-        {markers && markers.length > 0 && (
-          <div
-            className={`w-6 shrink-0 flex flex-col items-center gap-2 overflow-y-auto py-2.5 border-r ${
-              darkMode ? "border-zinc-800" : "border-zinc-150"
+      <div className="flex-1 min-h-0">
+        {googleDocFileId ? (
+          <iframe
+            key={`${googleDocFileId}-${jumpSeq || 0}`}
+            src={`https://docs.google.com/document/d/${googleDocFileId}/edit?chrome=false&embedded=true${
+              jumpHeadingId ? `#heading=${jumpHeadingId}` : ""
             }`}
-          >
-            {markers.map((m, i) => (
-              <button
-                key={m.annotationId}
-                type="button"
-                onClick={() => onMarkerClick?.(m)}
-                title={`${m.fileName}${m.text ? ` — "${m.text.slice(0, 80)}${m.text.length > 80 ? "…" : ""}"` : ""}`}
-                aria-label={`Ir a la marca ${i + 1} (${m.fileName})`}
-                className={`w-2 h-2 rounded-full shrink-0 transition-colors cursor-pointer ${
-                  m.annotationId === activeMarkerId
-                    ? "bg-primary"
-                    : darkMode
-                      ? "bg-zinc-700 hover:bg-zinc-500"
-                      : "bg-slate-300 hover:bg-slate-400"
-                }`}
-              />
-            ))}
+            className="w-full h-full border-none"
+            title={`Resumen — ${materiaName}`}
+          />
+        ) : (
+          <div className={`w-full h-full flex flex-col items-center justify-center gap-2 text-center px-4 ${darkMode ? "text-zinc-500" : "text-zinc-400"}`}>
+            {isCreatingDoc && <Loader2 className="w-5 h-5 animate-spin text-primary" />}
+            <p className="text-xs font-semibold">
+              {isCreatingDoc ? "Creando el Google Doc del Resumen…" : "Abrí un archivo y resaltá algo para empezar el Resumen"}
+            </p>
           </div>
         )}
-        <div className="flex-1 min-w-0 h-full">
-          {googleDocFileId ? (
-            <iframe
-              key={`${googleDocFileId}-${jumpSeq || 0}`}
-              src={`https://docs.google.com/document/d/${googleDocFileId}/edit?chrome=false&embedded=true${
-                jumpHeadingId ? `#heading=${jumpHeadingId}` : ""
-              }`}
-              className="w-full h-full border-none"
-              title={`Resumen — ${materiaName}`}
-            />
-          ) : (
-            <div className={`w-full h-full flex flex-col items-center justify-center gap-2 text-center px-4 ${darkMode ? "text-zinc-500" : "text-zinc-400"}`}>
-              {isCreatingDoc && <Loader2 className="w-5 h-5 animate-spin text-primary" />}
-              <p className="text-xs font-semibold">
-                {isCreatingDoc ? "Creando el Google Doc del Resumen…" : "Abrí un archivo y resaltá algo para empezar el Resumen"}
-              </p>
-            </div>
-          )}
-        </div>
       </div>
     </div>
   );
