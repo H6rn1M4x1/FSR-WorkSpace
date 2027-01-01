@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ExternalLink, FileDown, Loader2 } from "lucide-react";
 
 // El "Resumen" de cada materia es un Google Doc real, no un documento casero: se crea solo la
@@ -16,6 +16,7 @@ export function MateriaSummaryPanel({
   isSavingPdf,
   jumpHeadingId,
   jumpSeq,
+  leftChromeHeightPx,
 }: {
   darkMode: boolean;
   materiaName: string;
@@ -30,10 +31,27 @@ export function MateriaSummaryPanel({
   // el `key` de abajo).
   jumpHeadingId?: string | null;
   jumpSeq?: number;
+  // Alto real (medido, no estimado) de TODO lo que el visor de la izquierda tiene arriba de su
+  // página (franja "Resaltado automático" + herramientas propias del visor) — para que la hoja del
+  // Doc arranque a la misma altura que esa página (ver DriveFolderVisualizer).
+  leftChromeHeightPx?: number;
 }) {
   const btnClass = `p-1.5 rounded-full transition-all cursor-pointer ${
     darkMode ? "text-zinc-300 hover:bg-zinc-700" : "text-zinc-600 hover:bg-zinc-200"
   }`;
+
+  // Alto real del propio header de acá (para el cálculo del espaciador de abajo).
+  const headerRef = useRef<HTMLDivElement>(null);
+  const [headerH, setHeaderH] = useState(0);
+  useEffect(() => {
+    if (!headerRef.current) return;
+    const el = headerRef.current;
+    const report = () => setHeaderH(el.offsetHeight);
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   // Google no tiene ningún parámetro de URL para que el editor arranque en un zoom puntual, ni el
   // iframe (de otro sitio) deja inyectarle CSS para ocultarle solo las reglas — así que se escala
@@ -50,9 +68,18 @@ export function MateriaSummaryPanel({
   const DOC_CHROME_LEFT_PX = 22;
   const DOC_SIZE_BUFFER_PX = 40; // margen de sobra para no dejar un huequito si la estimación se queda corta
 
+  // Para que la hoja del Doc arranque a la misma altura que la página del visor de la izquierda:
+  // `leftChromeHeightPx` (medido de verdad, ver DriveFolderVisualizer) menos lo que este panel YA
+  // tiene arriba (su propio header, medido acá arriba, más la franja de Google que queda visible —
+  // toolbar+regla, esta última sí una ESTIMACIÓN porque Google es de otro origen y no se puede medir
+  // desde acá) da lo que falta agregar como espacio vacío antes del iframe.
+  const DOC_VISIBLE_CHROME_PX = 39;
+  const spacerPx = Math.max(0, (leftChromeHeightPx || 0) - headerH - DOC_VISIBLE_CHROME_PX);
+
   return (
     <div className="w-full h-full flex flex-col min-h-0">
       <div
+        ref={headerRef}
         className={`flex items-center justify-between gap-2 px-3 py-2 border-b shrink-0 ${
           darkMode ? "border-zinc-800" : "border-zinc-150"
         }`}
@@ -86,6 +113,8 @@ export function MateriaSummaryPanel({
           </button>
         </div>
       </div>
+
+      {spacerPx > 0 && <div className="shrink-0" style={{ height: spacerPx }} />}
 
       <div className="flex-1 min-h-0 relative overflow-hidden">
         {googleDocFileId ? (
