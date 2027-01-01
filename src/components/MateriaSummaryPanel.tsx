@@ -14,6 +14,8 @@ export function MateriaSummaryPanel({
   entryCount,
   onSaveAsPdf,
   isSavingPdf,
+  jumpHeadingId,
+  jumpSeq,
 }: {
   darkMode: boolean;
   materiaName: string;
@@ -22,6 +24,12 @@ export function MateriaSummaryPanel({
   entryCount: number;
   onSaveAsPdf: () => void;
   isSavingPdf: boolean;
+  // Pide saltar a un párrafo puntual del Doc (clic en una marca del lado izquierdo, ver
+  // DriveFolderVisualizer) — `jumpSeq` cambia en cada pedido nuevo así, aunque se pida saltar dos
+  // veces seguidas al mismo lugar, el iframe igual se refresca para efectivamente saltar ahí (ver
+  // el `key` de abajo).
+  jumpHeadingId?: string | null;
+  jumpSeq?: number;
 }) {
   const btnClass = `p-1.5 rounded-full transition-all cursor-pointer ${
     darkMode ? "text-zinc-300 hover:bg-zinc-700" : "text-zinc-600 hover:bg-zinc-200"
@@ -67,8 +75,10 @@ export function MateriaSummaryPanel({
       <div className="flex-1 min-h-0">
         {googleDocFileId ? (
           <iframe
-            key={googleDocFileId}
-            src={`https://docs.google.com/document/d/${googleDocFileId}/edit?chrome=false&embedded=true`}
+            key={`${googleDocFileId}-${jumpSeq || 0}`}
+            src={`https://docs.google.com/document/d/${googleDocFileId}/edit?chrome=false&embedded=true${
+              jumpHeadingId ? `#heading=${jumpHeadingId}` : ""
+            }`}
             className="w-full h-full border-none"
             title={`Resumen — ${materiaName}`}
           />

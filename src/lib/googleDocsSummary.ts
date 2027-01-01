@@ -2,11 +2,22 @@
 // de la misma carpeta de Drive de la materia la primera vez que hace falta (recién cuando se hace
 // el primer resaltado, no al abrir la carpeta), y de ahí en más editable con el editor nativo de
 // Google (se embebe en MateriaSummaryPanel). Cada vez que se resalta algo en el documento de
-// origen, el texto se inserta acá vía la API real de Google Docs (batchUpdate), como un link de
-// vuelta al archivo — sin color de fondo propio: Google Docs no tiene forma de mostrar un estilo
-// "al pasar el mouse", así que en vez de un resaltado siempre encendido se deja el texto con el
-// aspecto de link nativo de Docs (apretando Ctrl+click abre el archivo de origen, atajo propio de
-// Google Docs en modo edición).
+// origen, el texto se inserta acá vía la API real de Google Docs (batchUpdate):
+// - Sin el aspecto de hipervínculo (azul + subrayado): ese look lo pone Google Docs solo por tener
+//   un `link`, así que se lo neutraliza a propósito con un color/subrayado/negrita explícitos en
+//   la MISMA llamada (se aplican después, pisando el default). Sigue siendo un link de verdad por
+//   abajo (Ctrl+click en el editor de Google lo abre), solo que ya no se ve como uno.
+// - Como encabezado invisible (HEADING_6, con tipografía igualada a la del cuerpo para que no se
+//   note): Google le asigna un `headingId` estable a todo encabezado, navegable después con el
+//   fragmento #heading=<id> en la URL del Doc — así el panel de la izquierda puede pedirle al
+//   iframe que salte justo ahí.
+// - Envuelto en un "named range" (nombrado con el mismo id de la marca de origen): a diferencia de
+//   un rango de índices fijo, Google reubica solo un named range cuando se edita el resto del
+//   documento alrededor, así se lo puede volver a encontrar con precisión para borrarlo si se
+//   borra la marca del lado del documento de origen.
+// Google Docs no tiene forma de aplicarle un estilo "al pasar el mouse" a un rango de texto (no es
+// una función que exponga ni por su editor ni por su API), así que ese efecto hover puntual que se
+// pidió no es algo que se pueda construir acá.
 
 async function driveFetch(url: string, accessToken: string, init?: RequestInit) {
   const res = await fetch(url, {
@@ -45,15 +56,15 @@ function sourceFileUrl(fileId: string, page?: number): string {
   return page ? `${base}#page=${page}` : base;
 }
 
-// Inserta un resaltado nuevo al final del documento: un párrafo con el texto resaltado convertido
-// en link al archivo de origen — para que Ctrl+click desde el editor de Google abra ese archivo (no
-// el punto exacto dentro del visor de la app, que un Doc real no puede disparar, pero sí el
-// archivo y, en PDFs, la página).
+// Inserta un resaltado nuevo al final del documento (ver comentario de arriba para el porqué de
+// cada pieza) y devuelve el `headingId` que Google le asignó al párrafo recién creado, para poder
+// pedirle después al iframe que salte ahí — `undefined` si no se pudo leer (no rompe el guardado
+// del resaltado en sí, que ya se hizo).
 export async function appendHighlightToDoc(
   docId: string,
-  entry: { text: string; sourceFileId: string; page?: number },
+  entry: { annotationId: string; text: string; sourceFileId: string; page?: number },
   accessToken: string,
-): Promise<void> {
+): Promise<{ headingId?: string }> {
   const current = await driveFetch(
     `https://docs.googleapis.com/v1/documents/${docId}?fields=body(content(endIndex))`,
     accessToken,
@@ -62,24 +73,76 @@ export async function appendHighlightToDoc(
   const lastEndIndex = content.length ? content[content.length - 1].endIndex : 1;
   const startIndex = Math.max(1, lastEndIndex - 1);
   const text = (entry.text || "(imagen/diagrama sin texto)").trim();
+  const endIndex = startIndex + text.length;
 
   await driveFetch(`https://docs.googleapis.com/v1/documents/${docId}:batchUpdate`, accessToken, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       requests: [
+        { insertText: { endOfSegmentLocation: { segmentId: "" }, text: `${text}\n` } },
         {
-          insertText: { endOfSegmentLocation: { segmentId: "" }, text: `${text}\n` },
-        },
-        {
-          updateTextStyle: {
-            range: { startIndex, endIndex: startIndex + text.length },
-            textStyle: {
-              link: { url: sourceFileUrl(entry.sourceFileId, entry.page) },
-            },
-            fields: "link",
+          updateParagraphStyle: {
+            range: { startIndex, endIndex: endIndex + 1 },
+            paragraphStyle: { namedStyleType: "HEADING_6" },
+            fields: "namedStyleType",
           },
         },
+        {
+          createNamedRange: {
+            name: entry.annotationId,
+            range: { startIndex, endIndex },
+          },
+        },
+        {
+          // Va DESPUÉS del cambio a encabezado a propósito: dentro del mismo batchUpdate, cada
+          // request se aplica sobre el resultado del anterior, así que esto pisa la tipografía que
+          // el encabezado acaba de aplicar y deja el texto igual al resto del cuerpo.
+          updateTextStyle: {
+            range: { startIndex, endIndex },
+            textStyle: {
+              foregroundColor: { color: { rgbColor: { red: 0, green: 0, blue: 0 } } },
+              underline: false,
+              bold: false,
+              fontSize: { magnitude: 11, unit: "PT" },
+              link: { url: sourceFileUrl(entry.sourceFileId, entry.page) },
+            },
+            fields: "foregroundColor,underline,bold,fontSize,link",
+          },
+        },
+      ],
+    }),
+  });
+
+  try {
+    const after = await driveFetch(
+      `https://docs.googleapis.com/v1/documents/${docId}?fields=body(content(paragraph(paragraphStyle(headingId))))`,
+      accessToken,
+    );
+    const paragraphs = after.body?.content || [];
+    // El último elemento es el párrafo final vacío que Google Docs siempre deja al pie (donde
+    // quedó "parado" el cursor tras el \n insertado) — el nuestro es el anterior a ese.
+    const ours = paragraphs[paragraphs.length - 2];
+    return { headingId: ours?.paragraph?.paragraphStyle?.headingId };
+  } catch {
+    return {};
+  }
+}
+
+// Borra del Doc el texto que había insertado un resaltado puntual (ver `appendHighlightToDoc`):
+// ubica su named range por nombre (el mismo id de la marca de origen) y borra exactamente ese
+// rango + su salto de línea. Si ya no existe (por ejemplo, el usuario lo borró a mano en el Doc)
+// no hace nada — no es un error, solo ya no hay nada que borrar.
+export async function removeHighlightFromDoc(docId: string, annotationId: string, accessToken: string): Promise<void> {
+  const data = await driveFetch(`https://docs.googleapis.com/v1/documents/${docId}?fields=namedRanges`, accessToken);
+  const range = data.namedRanges?.[annotationId]?.namedRanges?.[0]?.ranges?.[0];
+  if (!range) return;
+  await driveFetch(`https://docs.googleapis.com/v1/documents/${docId}:batchUpdate`, accessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      requests: [
+        { deleteContentRange: { range: { startIndex: range.startIndex, endIndex: range.endIndex + 1 } } },
       ],
     }),
   });

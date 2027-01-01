@@ -77,7 +77,7 @@ import { ImageHighlightViewer } from "./ImageHighlightViewer";
 import { MateriaSummaryPanel } from "./MateriaSummaryPanel";
 import { MediaTranscriptViewer, MediaTranscript } from "./MediaTranscriptViewer";
 import { convertOfficeFileToPdf, isOfficeMimeTypeConvertibleToPdf } from "../lib/driveOfficeConvert";
-import { createMateriaSummaryDoc, appendHighlightToDoc, seedDocWithLegacyHtml, exportDocAsPdfToFolder } from "../lib/googleDocsSummary";
+import { createMateriaSummaryDoc, appendHighlightToDoc, removeHighlightFromDoc, seedDocWithLegacyHtml, exportDocAsPdfToFolder } from "../lib/googleDocsSummary";
 
 interface GoogleDriveFile {
   id: string;
@@ -1797,14 +1797,15 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
   };
   const handleAnnotationAdded = (ann: StudyPlanTreeAnnotation) => {
     if (!activeHighlightFileId || !selectedFile || !materiaContext) return;
+    const fileId = activeHighlightFileId;
     setHighlightFiles((prev) => {
-      const idx = prev.findIndex((f) => f.id === activeHighlightFileId);
+      const idx = prev.findIndex((f) => f.id === fileId);
       const updatedRow: StudyMaterialHighlightFile =
         idx >= 0
           ? { ...prev[idx], annotations: [...prev[idx].annotations, ann], updatedAt: new Date().toISOString() }
           : {
-              id: activeHighlightFileId,
-              fileId: activeHighlightFileId,
+              id: fileId,
+              fileId,
               fileName: selectedFile.name,
               pinnedFolderId: materiaContext.pinnedFolderId,
               materiaName: materiaContext.materiaName,
@@ -1825,20 +1826,33 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
       appendHighlightToDoc(
         docId,
         {
+          annotationId: ann.id,
           text: ann.text || "",
-          sourceFileId: activeHighlightFileId,
+          sourceFileId: fileId,
           page: ann.startSec != null ? undefined : ann.page,
         },
         accessToken,
-      ).catch(() => {});
+      )
+        .then(({ headingId }) => {
+          // Guarda a qué párrafo del Doc corresponde esta marca, para poder pedirle después al
+          // panel de la derecha que salte justo ahí (ver handleAnnotationJump).
+          if (!headingId) return;
+          setHighlightFiles((prev) =>
+            prev.map((f) => {
+              if (f.id !== fileId) return f;
+              const updated = {
+                ...f,
+                annotations: f.annotations.map((a) => (a.id === ann.id ? { ...a, docHeadingId: headingId } : a)),
+              };
+              saveItemToFirestore(userId, "study_material_highlights", updated).catch(() => {});
+              return updated;
+            }),
+          );
+        })
+        .catch(() => {});
     });
   };
 
-  // A diferencia del editor casero anterior, sacar una marca del documento de origen ya NO la
-  // borra del Resumen: al ser ahora un Google Doc real y editable de forma independiente (desde
-  // el editor nativo, o incluso desde fuera de la app), no hay forma confiable de rastrear qué
-  // rango de texto le corresponde a cada marca para borrarlo con precisión. El usuario borra esa
-  // parte a mano en el Doc si quiere sacarla.
   const handleAnnotationRemoved = (id: string) => {
     if (!activeHighlightFileId) return;
     setHighlightFiles((prev) =>
@@ -1849,6 +1863,28 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
         return updated;
       }),
     );
+    // Borrar una marca del documento de origen borra también el párrafo que había insertado en el
+    // Resumen (ver removeHighlightFromDoc) — se ubica por el named range que se creó junto con ese
+    // párrafo, así que sigue encontrándolo aunque el usuario ya haya escrito algo más alrededor en
+    // el Doc. Si ya no existe (por ejemplo, lo borró a mano en el Doc) no hace nada.
+    const docId = currentSummaryDoc?.googleDocFileId;
+    if (docId && accessToken) {
+      removeHighlightFromDoc(docId, id, accessToken).catch(() => {});
+    }
+  };
+
+  // Clic simple (no doble) sobre una marca ya existente, del lado del documento de origen: en vez
+  // de borrarla, lleva el panel de Resumen de la derecha al párrafo que insertó esa marca (si
+  // todavía no se conoce su headingId — se está guardando — no hay a dónde saltar todavía).
+  const [docJumpHeadingId, setDocJumpHeadingId] = useState<string | null>(null);
+  const [docJumpSeq, setDocJumpSeq] = useState(0);
+  const handleAnnotationJump = (ann: StudyPlanTreeAnnotation) => {
+    if (!ann.docHeadingId) {
+      setErrorMsg("Esa marca se está terminando de guardar en el Resumen — probá de nuevo en un momento.");
+      return;
+    }
+    setDocJumpHeadingId(ann.docHeadingId);
+    setDocJumpSeq((n) => n + 1);
   };
 
   // La transcripción de un video/audio se genera una sola vez (la arma MediaTranscriptViewer) y
@@ -3908,6 +3944,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                         annotations={currentHighlightFile?.annotations || []}
                         onAnnotationAdded={handleAnnotationAdded}
                         onAnnotationRemoved={handleAnnotationRemoved}
+                        onAnnotationJump={handleAnnotationJump}
                         focusAnnotationId={null}
                       />
                     ) : selectedFile.mimeType.startsWith("video/") || selectedFile.mimeType.startsWith("audio/") ? (
@@ -3922,6 +3959,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                         annotations={currentHighlightFile?.annotations || []}
                         onAnnotationAdded={handleAnnotationAdded}
                         onAnnotationRemoved={handleAnnotationRemoved}
+                        onAnnotationJump={handleAnnotationJump}
                         focusAnnotationId={null}
                       />
                     ) : activeHighlightFileId ? (
@@ -3934,6 +3972,7 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                         annotations={currentHighlightFile?.annotations || []}
                         onAnnotationAdded={handleAnnotationAdded}
                         onAnnotationRemoved={handleAnnotationRemoved}
+                        onAnnotationJump={handleAnnotationJump}
                         focusAnnotationId={null}
                       />
                     ) : null}
@@ -3949,6 +3988,8 @@ Tu objetivo es ayudar al estudiante de forma clara, didáctica y estructurada a 
                       entryCount={summaryEntryCount}
                       onSaveAsPdf={handleSaveSummaryAsPdf}
                       isSavingPdf={isSavingSummaryPdf}
+                      jumpHeadingId={docJumpHeadingId}
+                      jumpSeq={docJumpSeq}
                     />
                   </div>
                 )}

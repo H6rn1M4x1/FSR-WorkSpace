@@ -725,6 +725,14 @@ export interface StudyPlanTreeAnnotation {
   // posición visual de la que partir).
   startSec?: number;
   endSec?: number;
+  // Id (encabezado invisible) del párrafo que este resaltado insertó en el Google Doc del Resumen
+  // (ver googleDocsSummary.ts) — permite pedirle a Google Docs que lleve el panel de la derecha a
+  // esa posición exacta (vía el fragmento #heading= de la URL). El propio `id` de esta marca se
+  // reusa como nombre del "named range" que Google Docs arma alrededor de ese mismo texto, así
+  // borrar la marca acá puede ubicar y borrar ESE texto puntual del Doc aunque el usuario ya haya
+  // escrito algo más alrededor (un named range se reubica solo cuando el resto del documento
+  // cambia, a diferencia de un rango de índices fijo que quedaría apuntando a otro lado).
+  docHeadingId?: string;
 }
 
 export interface StudyPlanTreeAttachment {
