@@ -67,6 +67,13 @@ export function MateriaSummaryPanel({
   const DOC_CHROME_TOP_PX = 78;
   const DOC_CHROME_LEFT_PX = 22;
   const DOC_SIZE_BUFFER_PX = 40; // margen de sobra para no dejar un huequito si la estimación se queda corta
+  // Como este panel ocupa solo la mitad de la pantalla, el ancho VISIBLE no alcanza para que Google
+  // muestre la barra de herramientas completa — la colapsa (negrita, color, alineación, listas, etc.
+  // quedan escondidos detrás del botón "⋮" de más opciones). El ancho nativo del iframe (antes de
+  // escalarlo) ya es más grande que el panel visible por el zoom de abajo, pero no lo suficiente —
+  // se le pone un piso generoso para que Google tenga lugar de sobra y no colapse nada, sea cual sea
+  // el ancho real del panel (lo que sobra a la derecha simplemente no se ve, tapado por el recorte).
+  const DOC_MIN_NATIVE_WIDTH_PX = 1600;
 
   // Para que la hoja del Doc arranque a la misma altura que la página del visor de la izquierda:
   // `leftChromeHeightPx` (medido de verdad, ver DriveFolderVisualizer) menos lo que este panel YA
@@ -129,7 +136,7 @@ export function MateriaSummaryPanel({
               border: "none",
               top: -(DOC_CHROME_TOP_PX * DOC_ZOOM),
               left: -(DOC_CHROME_LEFT_PX * DOC_ZOOM),
-              width: `calc(${100 / DOC_ZOOM}% + ${DOC_CHROME_LEFT_PX + DOC_SIZE_BUFFER_PX}px)`,
+              width: `max(calc(${100 / DOC_ZOOM}% + ${DOC_CHROME_LEFT_PX + DOC_SIZE_BUFFER_PX}px), ${DOC_MIN_NATIVE_WIDTH_PX}px)`,
               height: `calc(${100 / DOC_ZOOM}% + ${DOC_CHROME_TOP_PX + DOC_SIZE_BUFFER_PX}px)`,
               transformOrigin: "top left",
               transform: `scale(${DOC_ZOOM})`,
