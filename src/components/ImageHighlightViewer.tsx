@@ -48,7 +48,6 @@ export function ImageHighlightViewer({
   onAnnotationRemoved,
   onAnnotationJump,
   focusAnnotationId,
-  onChromeHeightChange,
 }: {
   fileId: string;
   accessToken: string | null;
@@ -60,10 +59,6 @@ export function ImageHighlightViewer({
   // de Resumen de la derecha a su párrafo correspondiente (ver DriveFolderVisualizer).
   onAnnotationJump?: (annotation: StudyPlanTreeAnnotation) => void;
   focusAnnotationId?: string | null;
-  // Alto real (medido, no estimado) de la fila de herramientas de arriba — lo usa el panel de
-  // Resumen para que la hoja del Doc arranque a la misma altura que la imagen de este visor (ver
-  // MateriaSummaryPanel / DriveFolderVisualizer).
-  onChromeHeightChange?: (px: number) => void;
 }) {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -80,17 +75,6 @@ export function ImageHighlightViewer({
   const containerRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const drawStartRef = useRef<{ x: number; y: number } | null>(null);
-  const chromeRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!onChromeHeightChange || !chromeRef.current) return;
-    const el = chromeRef.current;
-    const report = () => onChromeHeightChange(el.offsetHeight);
-    report();
-    const observer = new ResizeObserver(report);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [onChromeHeightChange]);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -205,7 +189,6 @@ export function ImageHighlightViewer({
   return (
     <div className="w-full h-full flex flex-col min-h-0">
       <div
-        ref={chromeRef}
         className={`flex items-center gap-3 px-2.5 py-1.5 border-b shrink-0 ${
           darkMode ? "border-zinc-800" : "border-zinc-150"
         }`}

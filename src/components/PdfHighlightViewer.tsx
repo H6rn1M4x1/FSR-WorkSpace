@@ -446,7 +446,6 @@ export function PdfHighlightViewer({
   onAnnotationRemoved,
   onAnnotationJump,
   focusAnnotationId,
-  onChromeHeightChange,
 }: {
   fileId: string;
   accessToken: string | null;
@@ -478,10 +477,6 @@ export function PdfHighlightViewer({
   // que solo cambia de página y centra esa marca en pantalla (ver el panel de Resumen, que conoce
   // el id de cada entrada que ya marcó).
   focusAnnotationId?: string | null;
-  // Alto real (medido, no estimado) de las filas de herramientas de arriba (navegación/zoom +
-  // selector de resaltado) — lo usa el panel de Resumen para que la hoja del Doc arranque a la
-  // misma altura que la página de este visor (ver MateriaSummaryPanel / DriveFolderVisualizer).
-  onChromeHeightChange?: (px: number) => void;
 }) {
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
@@ -516,7 +511,6 @@ export function PdfHighlightViewer({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
   const pageContainerRef = useRef<HTMLDivElement>(null);
-  const chromeRef = useRef<HTMLDivElement>(null);
   const drawStartRef = useRef<{ x: number; y: number } | null>(null);
   // true en cuanto `locateQuote` se encuentra en alguna página — evita seguir avanzando páginas
   // de más una vez ubicada (y evita re-ubicarla de nuevo si currentPage cambia por otro motivo,
@@ -791,16 +785,6 @@ export function PdfHighlightViewer({
   }, [focusAnnotationId]);
 
   useEffect(() => {
-    if (!onChromeHeightChange || !chromeRef.current) return;
-    const el = chromeRef.current;
-    const report = () => onChromeHeightChange(el.offsetHeight);
-    report();
-    const observer = new ResizeObserver(report);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [onChromeHeightChange]);
-
-  useEffect(() => {
     if (!focusedMarkId) return;
     const el = pageContainerRef.current?.querySelector(`[data-mark-id="${focusedMarkId}"]`);
     if (el) {
@@ -823,7 +807,6 @@ export function PdfHighlightViewer({
     <div className="w-full h-full flex flex-col min-h-0">
       <style>{TEXT_LAYER_STYLE}</style>
 
-      <div ref={chromeRef}>
       {/* Fila 1: navegación de páginas + modo recuadro + zoom */}
       <div
         className={`flex items-center justify-between gap-2 px-2.5 py-1.5 border-b shrink-0 ${
@@ -982,7 +965,6 @@ export function PdfHighlightViewer({
           )}
         </div>
       )}
-      </div>
 
       {/* Página */}
       <div className={`flex-1 min-h-0 overflow-auto flex items-start justify-center p-4 ${darkMode ? "bg-zinc-950" : "bg-zinc-200"}`}>
