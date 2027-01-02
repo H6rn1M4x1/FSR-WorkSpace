@@ -47,7 +47,6 @@ export function MediaTranscriptViewer({
   onAnnotationRemoved,
   onAnnotationJump,
   focusAnnotationId,
-  onChromeHeightChange,
 }: {
   fileId: string;
   mimeType: string;
@@ -62,10 +61,6 @@ export function MediaTranscriptViewer({
   // de Resumen de la derecha a su párrafo correspondiente (ver DriveFolderVisualizer).
   onAnnotationJump?: (annotation: StudyPlanTreeAnnotation) => void;
   focusAnnotationId?: string | null;
-  // Alto real (medido, no estimado) de la fila de herramientas de arriba — lo usa el panel de
-  // Resumen para que la hoja del Doc arranque a la misma altura que este visor (ver
-  // MateriaSummaryPanel / DriveFolderVisualizer).
-  onChromeHeightChange?: (px: number) => void;
 }) {
   const [jobStatus, setJobStatus] = useState<JobStatus>(cachedTranscript ? "done" : "idle");
   const [jobError, setJobError] = useState<string | null>(null);
@@ -77,17 +72,6 @@ export function MediaTranscriptViewer({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const chromeRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!onChromeHeightChange || !chromeRef.current) return;
-    const el = chromeRef.current;
-    const report = () => onChromeHeightChange(el.offsetHeight);
-    report();
-    const observer = new ResizeObserver(report);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [onChromeHeightChange]);
   const startedForFileRef = useRef<string | null>(null);
 
   const runTranscriptionPipeline = (isCancelled: () => boolean) => {
@@ -249,7 +233,6 @@ export function MediaTranscriptViewer({
 
   return (
     <div className="w-full h-full flex flex-col min-h-0">
-      <div ref={chromeRef}>
       {/* Reproductor: el mismo iframe de Drive que ya se usa en toda la app para ver video/audio.
           Es de otro origen (drive.google.com), así que no hay forma de controlarlo por JS — por
           eso resaltar un párrafo no hace saltar el video a ese punto, solo queda la marca de
@@ -284,7 +267,6 @@ export function MediaTranscriptViewer({
             />
           ))}
         </div>
-      </div>
       </div>
 
       <div
